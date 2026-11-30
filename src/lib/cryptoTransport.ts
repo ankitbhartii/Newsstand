@@ -101,7 +101,7 @@ async function decryptResponse<T>(
 export async function encryptedFetchJson<T>(
   url: string,
   options: {
-    method?: "GET" | "POST" | "DELETE";
+    method?: "GET" | "POST" | "PATCH" | "DELETE";
     body?: unknown;
   } = {}
 ): Promise<{ ok: boolean; status: number; data: T }> {

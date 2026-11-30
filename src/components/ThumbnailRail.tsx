@@ -1,11 +1,13 @@
 "use client";
 
+import { Bookmark } from "lucide-react";
 import type { NewspaperPage } from "@/data/epaper";
 
 interface ThumbnailRailProps {
   pages: NewspaperPage[];
   currentPageIndex: number;
   open: boolean;
+  bookmarkedPageIds?: Set<string>;
   onSelectPage: (index: number) => void;
 }
 
@@ -14,6 +16,7 @@ export function ThumbnailRail({
   pages,
   currentPageIndex,
   open,
+  bookmarkedPageIds,
   onSelectPage,
 }: ThumbnailRailProps) {
   if (!open) {
@@ -80,14 +83,25 @@ export function ThumbnailRail({
                 <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
                   {page.section}
                 </span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums ${
-                    isSelected
-                      ? "font-medium text-[var(--accent)]"
-                      : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  {String(page.pageNumber).padStart(2, "0")}
+                <span className="flex items-center gap-1">
+                  {bookmarkedPageIds?.has(page.id) && (
+                    <Bookmark
+                      size={11}
+                      strokeWidth={1.5}
+                      fill="currentColor"
+                      aria-label="Bookmarked"
+                      className="text-[var(--accent)]"
+                    />
+                  )}
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      isSelected
+                        ? "font-medium text-[var(--accent)]"
+                        : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {String(page.pageNumber).padStart(2, "0")}
+                  </span>
                 </span>
               </div>
             </button>

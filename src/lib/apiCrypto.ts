@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 
 export interface EncryptedEnvelope {
   encrypted: true;
@@ -10,86 +8,64 @@ export interface EncryptedEnvelope {
   ciphertext: string;
 }
 
-interface PersistedKeyFile {
-  keyId: string;
-  publicKeyJwk: JsonWebKey;
-  privateKeyJwk: JsonWebKey;
-}
-
 interface ServerKeyEntry {
   keyId: string;
   publicKeyJwk: JsonWebKey;
   privateKey: crypto.KeyObject;
 }
 
-const KEY_FILE_PATH = path.join(process.cwd(), "data", ".ecdh-key.json");
-
 const globalForCrypto = globalThis as typeof globalThis & {
-  __epaperKeyCache?: Map<string, ServerKeyEntry>;
-  __epaperActiveKeyId?: string;
+  __epaperServerKey?: ServerKeyEntry;
 };
 
-function getKeyCache(): Map<string, ServerKeyEntry> {
-  if (!globalForCrypto.__epaperKeyCache) {
-    globalForCrypto.__epaperKeyCache = new Map<string, ServerKeyEntry>();
-  }
-  return globalForCrypto.__epaperKeyCache;
-}
-
-function loadOrCreateServerKey(): ServerKeyEntry {
-  const cache = getKeyCache();
-  if (
-    globalForCrypto.__epaperActiveKeyId &&
-    cache.has(globalForCrypto.__epaperActiveKeyId)
-  ) {
-    return cache.get(globalForCrypto.__epaperActiveKeyId)!;
+/**
+ * Derives a deterministic ECDH P-256 keypair from the configured secret so
+ * all Vercel serverless instances and Turbopack route bundles share the same key.
+ */
+function getOrCreateServerKey(): ServerKeyEntry {
+  if (globalForCrypto.__epaperServerKey) {
+    return globalForCrypto.__epaperServerKey;
   }
 
-  try {
-    if (fs.existsSync(KEY_FILE_PATH)) {
-      const raw = JSON.parse(
-        fs.readFileSync(KEY_FILE_PATH, "utf8")
-      ) as PersistedKeyFile;
-      if (raw.keyId && raw.publicKeyJwk && raw.privateKeyJwk) {
-        const privateKey = crypto.createPrivateKey({
-          key: raw.privateKeyJwk as crypto.JsonWebKey,
-          format: "jwk",
-        });
-        const entry: ServerKeyEntry = {
-          keyId: raw.keyId,
-          publicKeyJwk: raw.publicKeyJwk,
-          privateKey,
-        };
-        cache.set(entry.keyId, entry);
-        globalForCrypto.__epaperActiveKeyId = entry.keyId;
-        return entry;
-      }
-    }
-  } catch {
-    // Regenerate keypair if persisted file is unreadable.
-  }
+  const secret =
+    process.env.ADMIN_SESSION_SECRET ||
+    process.env.ADMIN_PASSWORD ||
+    "local-dev-epaper-ecdh-secret";
 
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", {
-    namedCurve: "P-256",
+  const privBytes = crypto
+    .createHash("sha256")
+    .update(`epaper-p256-v1:${secret}`)
+    .digest();
+
+  const ecdh = crypto.createECDH("prime256v1");
+  ecdh.setPrivateKey(privBytes);
+  const pubBytes = ecdh.getPublicKey();
+
+  const x = pubBytes.subarray(1, 33).toString("base64url");
+  const y = pubBytes.subarray(33, 65).toString("base64url");
+  const d = privBytes.toString("base64url");
+
+  const publicKeyJwk: JsonWebKey = {
+    kty: "EC",
+    crv: "P-256",
+    x,
+    y,
+    ext: true,
+  };
+
+  const privateKey = crypto.createPrivateKey({
+    key: { kty: "EC", crv: "P-256", x, y, d },
+    format: "jwk",
   });
-  const publicKeyJwk = publicKey.export({ format: "jwk" }) as JsonWebKey;
-  const privateKeyJwk = privateKey.export({ format: "jwk" }) as JsonWebKey;
-  const keyId = crypto.randomUUID();
 
-  try {
-    fs.mkdirSync(path.dirname(KEY_FILE_PATH), { recursive: true });
-    fs.writeFileSync(
-      KEY_FILE_PATH,
-      JSON.stringify({ keyId, publicKeyJwk, privateKeyJwk }),
-      "utf8"
-    );
-  } catch {
-    // Continue with in-memory key if disk write fails.
-  }
+  const keyId = crypto
+    .createHash("sha256")
+    .update(`${x}.${y}`)
+    .digest("hex")
+    .slice(0, 16);
 
   const entry: ServerKeyEntry = { keyId, publicKeyJwk, privateKey };
-  cache.set(keyId, entry);
-  globalForCrypto.__epaperActiveKeyId = keyId;
+  globalForCrypto.__epaperServerKey = entry;
   return entry;
 }
 
@@ -98,7 +74,7 @@ export function getServerHandshakeKey(): {
   keyId: string;
   publicKeyJwk: JsonWebKey;
 } {
-  const entry = loadOrCreateServerKey();
+  const entry = getOrCreateServerKey();
   return { keyId: entry.keyId, publicKeyJwk: entry.publicKeyJwk };
 }
 
@@ -106,17 +82,8 @@ function deriveSharedAesKey(
   keyId: string,
   clientPublicKeyJwk: JsonWebKey
 ): Buffer {
-  const cache = getKeyCache();
-  let entry = cache.get(keyId);
-
-  if (!entry) {
-    const loaded = loadOrCreateServerKey();
-    if (loaded.keyId === keyId) {
-      entry = loaded;
-    }
-  }
-
-  if (!entry) {
+  const entry = getOrCreateServerKey();
+  if (entry.keyId !== keyId) {
     throw new Error("Unknown or expired handshake keyId");
   }
 

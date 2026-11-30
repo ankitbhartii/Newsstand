@@ -2,6 +2,7 @@
 
 import {
   ArrowLeft,
+  Bookmark,
   BookOpen,
   Calendar,
   ChevronLeft,
@@ -40,6 +41,7 @@ interface ReaderToolbarProps {
   highlightsOpen: boolean;
   highlightCount: number;
   clipMode: boolean;
+  isBookmarked: boolean;
   isFullscreen: boolean;
   isAdmin: boolean;
   onSelectEdition: (editionId: string) => void;
@@ -56,6 +58,7 @@ interface ReaderToolbarProps {
   onToggleSearch: () => void;
   onToggleHighlights: () => void;
   onToggleClipMode: () => void;
+  onToggleBookmark: () => void;
   onOpenUpload: () => void;
   onDownloadPage: () => void;
   onToggleFullscreen: () => void;
@@ -79,6 +82,7 @@ export function ReaderToolbar({
   highlightsOpen,
   highlightCount,
   clipMode,
+  isBookmarked,
   isFullscreen,
   isAdmin,
   onSelectEdition,
@@ -95,6 +99,7 @@ export function ReaderToolbar({
   onToggleSearch,
   onToggleHighlights,
   onToggleClipMode,
+  onToggleBookmark,
   onOpenUpload,
   onDownloadPage,
   onToggleFullscreen,
@@ -280,6 +285,26 @@ export function ReaderToolbar({
             }`}
           >
             <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleBookmark}
+            aria-pressed={isBookmarked}
+            title={isBookmarked ? "Remove page bookmark" : "Bookmark this page"}
+            aria-label={isBookmarked ? "Remove page bookmark" : "Bookmark this page"}
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-[8px] border transition-[background-color,color] duration-150 ${
+              isBookmarked
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Bookmark
+              size={15}
+              strokeWidth={1.5}
+              fill={isBookmarked ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
           </button>
 
           <button

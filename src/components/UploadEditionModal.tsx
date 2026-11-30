@@ -27,7 +27,10 @@ interface UploadEditionModalProps {
     category: PublicationCategory;
   }>;
   onClose: () => void;
-  onEditionCreated: (edition: NewspaperEdition) => void;
+  onEditionCreated: (
+    edition: NewspaperEdition,
+    onUploadProgress?: (message: string) => void
+  ) => Promise<void>;
 }
 
 const NEWSPAPER_DEFAULT_RULES: SectionRangeRule[] = [
@@ -165,7 +168,7 @@ export function UploadEditionModal({
         pages,
       };
 
-      onEditionCreated(newEdition);
+      await onEditionCreated(newEdition, (msg) => setProgress(msg));
       setFiles([]);
       setProgress(null);
       setLoading(false);

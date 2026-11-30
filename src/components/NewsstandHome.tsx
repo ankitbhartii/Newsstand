@@ -6,6 +6,7 @@ import {
   Calendar,
   Lock,
   LogOut,
+  Pencil,
   Search,
   Trash2,
   Upload,
@@ -21,8 +22,10 @@ interface NewsstandHomeProps {
   isAdmin: boolean;
   adminUsername: string | null;
   loadingEditionId: string | null;
+  readingProgress: Record<string, number>;
   onOpenEdition: (editionId: string) => void;
   onOpenUpload: () => void;
+  onEditEdition: (summary: EditionSummary) => void;
   onDeleteEdition: (editionId: string) => void;
   onOpenAdminLogin: () => void;
   onAdminLogout: () => void;
@@ -34,8 +37,10 @@ export function NewsstandHome({
   isAdmin,
   adminUsername,
   loadingEditionId,
+  readingProgress,
   onOpenEdition,
   onOpenUpload,
+  onEditEdition,
   onDeleteEdition,
   onOpenAdminLogin,
   onAdminLogout,
@@ -353,6 +358,7 @@ export function NewsstandHome({
               const siblingDates =
                 datesByPublication.get(edition.publication) ?? [];
               const isLoading = loadingEditionId === edition.id;
+              const savedPageIdx = readingProgress[edition.id] ?? 0;
 
               return (
                 <article
@@ -444,7 +450,16 @@ export function NewsstandHome({
                       onClick={() => onOpenEdition(edition.id)}
                       className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[13px] font-medium text-[var(--btn-primary-text)] transition-[background-color] duration-150 hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
                     >
-                      <span>{isLoading ? "Loading..." : "Read issue"}</span>
+                      <span>
+                        {isLoading
+                          ? "Loading..."
+                          : savedPageIdx > 0
+                            ? `Resume p.${String(savedPageIdx + 1).padStart(
+                                2,
+                                "0"
+                              )}`
+                            : "Read issue"}
+                      </span>
                       <ArrowUpRight
                         size={14}
                         strokeWidth={1.5}
@@ -453,15 +468,34 @@ export function NewsstandHome({
                     </button>
 
                     {isAdmin && edition.isUploaded && (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteEdition(edition.id)}
-                        aria-label={`Delete ${edition.publication}`}
-                        title="Remove uploaded issue"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                      >
-                        <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onEditEdition(edition)}
+                          aria-label={`Edit ${edition.publication}`}
+                          title="Edit issue details"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                          <Pencil
+                            size={15}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteEdition(edition.id)}
+                          aria-label={`Delete ${edition.publication}`}
+                          title="Remove uploaded issue"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                        >
+                          <Trash2
+                            size={15}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </>
                     )}
                   </div>
                 </article>

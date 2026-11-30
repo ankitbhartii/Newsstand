@@ -5,12 +5,16 @@ import {
   verifyAdminSessionToken,
 } from "@/lib/adminAuth";
 import {
+  decryptEnvelope,
   deriveSharedKeyForHeader,
   encryptWithSharedKey,
+  type EncryptedEnvelope,
 } from "@/lib/apiCrypto";
 import {
   getServerEdition,
   removeServerEdition,
+  updateServerEditionMetadata,
+  type EditionMetadataPatch,
 } from "@/lib/serverEditionStore";
 
 function maybeEncrypt(request: Request, payload: unknown): unknown {
@@ -41,6 +45,62 @@ export async function GET(
   }
 
   return NextResponse.json(maybeEncrypt(request, { edition }));
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  let sharedKey: Buffer | null = null;
+
+  try {
+    const rawBody = (await request.json()) as
+      | EncryptedEnvelope
+      | EditionMetadataPatch;
+
+    let patch: EditionMetadataPatch;
+    if ("encrypted" in rawBody && rawBody.encrypted) {
+      const decrypted = decryptEnvelope<EditionMetadataPatch>(rawBody);
+      patch = decrypted.data;
+      sharedKey = decrypted.sharedKey;
+    } else {
+      patch = rawBody as EditionMetadataPatch;
+    }
+
+    const cookieStore = await cookies();
+    const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
+    const adminUser = verifyAdminSessionToken(token);
+
+    if (!adminUser) {
+      const errBody = { error: "Admin authentication required" };
+      return NextResponse.json(
+        sharedKey ? encryptWithSharedKey(errBody, sharedKey) : errBody,
+        { status: 401 }
+      );
+    }
+
+    const { id } = await context.params;
+    const updated = await updateServerEditionMetadata(id, patch);
+
+    if (!updated) {
+      const errBody = { error: "Newspaper edition not found" };
+      return NextResponse.json(
+        sharedKey ? encryptWithSharedKey(errBody, sharedKey) : errBody,
+        { status: 404 }
+      );
+    }
+
+    const okBody = { edition: updated };
+    return NextResponse.json(
+      sharedKey ? encryptWithSharedKey(okBody, sharedKey) : okBody
+    );
+  } catch {
+    const errBody = { error: "Failed to update edition" };
+    return NextResponse.json(
+      sharedKey ? encryptWithSharedKey(errBody, sharedKey) : errBody,
+      { status: 400 }
+    );
+  }
 }
 
 export async function DELETE(

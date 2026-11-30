@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminLoginModal } from "@/components/AdminLoginModal";
 import { ArticleView } from "@/components/ArticleView";
+import { EditEditionModal } from "@/components/EditEditionModal";
 import { HighlightsDrawer } from "@/components/HighlightsDrawer";
 import { IssueSearchDrawer } from "@/components/IssueSearchDrawer";
 import { NewsstandHome } from "@/components/NewsstandHome";
@@ -21,9 +22,14 @@ import {
   type ReaderHighlight,
 } from "@/data/epaper";
 import { encryptedFetchJson } from "@/lib/cryptoTransport";
-import type { EditionSummary } from "@/lib/serverEditionStore";
+import type {
+  EditionMetadataPatch,
+  EditionSummary,
+} from "@/lib/serverEditionStore";
 
 const HIGHLIGHTS_STORAGE_KEY = "epaper-reader-highlights-v1";
+const PROGRESS_STORAGE_KEY = "epaper-reading-progress-v1";
+const BOOKMARKS_STORAGE_KEY = "epaper-bookmarks-v1";
 
 function toSummary(ed: NewspaperEdition): EditionSummary {
   const cover = ed.pages[0];
@@ -54,7 +60,7 @@ const SAMPLE_SUMMARIES: EditionSummary[] = SAMPLE_EDITIONS.map(toSummary);
 
 /**
  * Root ePaper application combining the lazy-loaded Newsstand Home Page,
- * Admin Auth, E2EE API transport, and the full-featured ePaper Reader.
+ * Admin Auth & Edit, chunked E2EE uploads, Continue Reading, Bookmarks, and Reader.
  */
 export function EpaperReader() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -81,6 +87,9 @@ export function EpaperReader() {
   const [highlightsOpen, setHighlightsOpen] = useState<boolean>(false);
   const [clipMode, setClipMode] = useState<boolean>(false);
   const [uploadOpen, setUploadOpen] = useState<boolean>(false);
+  const [editingSummary, setEditingSummary] = useState<EditionSummary | null>(
+    null
+  );
   const [adminLoginOpen, setAdminLoginOpen] = useState<boolean>(false);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
@@ -91,10 +100,14 @@ export function EpaperReader() {
     null
   );
   const [highlights, setHighlights] = useState<ReaderHighlight[]>([]);
+  const [readingProgress, setReadingProgress] = useState<
+    Record<string, number>
+  >({});
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [missingDateNotice, setMissingDateNotice] = useState<string | null>(
     null
   );
-  const highlightsLoadedRef = useRef(false);
+  const clientPrefsLoadedRef = useRef(false);
 
   useEffect(() => {
     encryptedFetchJson<{ summaries?: EditionSummary[] }>("/api/editions")
@@ -125,29 +138,45 @@ export function EpaperReader() {
   useEffect(() => {
     queueMicrotask(() => {
       try {
-        const saved = window.localStorage.getItem(HIGHLIGHTS_STORAGE_KEY);
-        if (saved) {
-          setHighlights(JSON.parse(saved) as ReaderHighlight[]);
+        const savedHl = window.localStorage.getItem(HIGHLIGHTS_STORAGE_KEY);
+        if (savedHl) {
+          setHighlights(JSON.parse(savedHl) as ReaderHighlight[]);
+        }
+        const savedProg = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+        if (savedProg) {
+          setReadingProgress(JSON.parse(savedProg) as Record<string, number>);
+        }
+        const savedBm = window.localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+        if (savedBm) {
+          setBookmarks(JSON.parse(savedBm) as string[]);
         }
       } catch {
         // Ignore storage read errors.
       } finally {
-        highlightsLoadedRef.current = true;
+        clientPrefsLoadedRef.current = true;
       }
     });
   }, []);
 
   useEffect(() => {
-    if (!highlightsLoadedRef.current) return;
+    if (!clientPrefsLoadedRef.current) return;
     try {
       window.localStorage.setItem(
         HIGHLIGHTS_STORAGE_KEY,
         JSON.stringify(highlights)
       );
+      window.localStorage.setItem(
+        PROGRESS_STORAGE_KEY,
+        JSON.stringify(readingProgress)
+      );
+      window.localStorage.setItem(
+        BOOKMARKS_STORAGE_KEY,
+        JSON.stringify(bookmarks)
+      );
     } catch {
       // Ignore storage quota errors.
     }
-  }, [highlights]);
+  }, [highlights, readingProgress, bookmarks]);
 
   const activeEdition = useMemo(
     () =>
@@ -169,26 +198,45 @@ export function EpaperReader() {
     return unique;
   }, [pages]);
 
-  const handleSelectPage = useCallback((index: number) => {
-    setCurrentPageIndex(index);
-    setSelectedArticle(null);
-    setLookupTarget(null);
-    setPan({ x: 0, y: 0 });
-  }, []);
+  const recordPageProgress = useCallback(
+    (editionId: string, pageIndex: number) => {
+      setReadingProgress((prev) => ({ ...prev, [editionId]: pageIndex }));
+    },
+    []
+  );
+
+  const handleSelectPage = useCallback(
+    (index: number) => {
+      setCurrentPageIndex(index);
+      recordPageProgress(activeEditionId, index);
+      setSelectedArticle(null);
+      setLookupTarget(null);
+      setPan({ x: 0, y: 0 });
+    },
+    [activeEditionId, recordPageProgress]
+  );
 
   const handlePrevPage = useCallback(() => {
-    setCurrentPageIndex((prev) => Math.max(0, prev - 1));
+    setCurrentPageIndex((prev) => {
+      const next = Math.max(0, prev - 1);
+      recordPageProgress(activeEditionId, next);
+      return next;
+    });
     setSelectedArticle(null);
     setLookupTarget(null);
     setPan({ x: 0, y: 0 });
-  }, []);
+  }, [activeEditionId, recordPageProgress]);
 
   const handleNextPage = useCallback(() => {
-    setCurrentPageIndex((prev) => Math.min(pages.length - 1, prev + 1));
+    setCurrentPageIndex((prev) => {
+      const next = Math.min(pages.length - 1, prev + 1);
+      recordPageProgress(activeEditionId, next);
+      return next;
+    });
     setSelectedArticle(null);
     setLookupTarget(null);
     setPan({ x: 0, y: 0 });
-  }, [pages.length]);
+  }, [activeEditionId, pages.length, recordPageProgress]);
 
   useEffect(() => {
     if (screen !== "reader") return;
@@ -257,10 +305,16 @@ export function EpaperReader() {
 
     if (!targetEdition) return;
 
+    const savedPage = readingProgress[targetEdition.id] ?? 0;
+    const clampedPage = Math.max(
+      0,
+      Math.min(targetEdition.pages.length - 1, savedPage)
+    );
+
     setActiveEditionId(targetEdition.id);
     setMissingDateNotice(null);
     setSelectedDate(targetEdition.date);
-    setCurrentPageIndex(0);
+    setCurrentPageIndex(clampedPage);
     setSelectedArticle(null);
     setLookupTarget(null);
     setClipMode(false);
@@ -299,21 +353,51 @@ export function EpaperReader() {
     setViewMode("article");
   }
 
-  async function handleEditionCreated(newEdition: NewspaperEdition) {
+  async function handleEditionCreated(
+    newEdition: NewspaperEdition,
+    onUploadProgress?: (message: string) => void
+  ) {
     if (!isAdmin) return;
     let storedEdition = newEdition;
+
     try {
-      const { ok, data } = await encryptedFetchJson<{
-        edition?: NewspaperEdition;
-      }>("/api/editions", {
-        method: "POST",
-        body: { edition: newEdition },
-      });
-      if (ok && data.edition) {
-        storedEdition = data.edition;
+      onUploadProgress?.("Creating issue record...");
+      const initRes = await encryptedFetchJson<{ edition?: NewspaperEdition }>(
+        "/api/editions",
+        {
+          method: "POST",
+          body: { edition: { ...newEdition, pages: [] } },
+        }
+      );
+
+      if (initRes.ok && initRes.data.edition) {
+        const editionId = initRes.data.edition.id;
+        storedEdition = initRes.data.edition;
+        const batchSize = 2;
+
+        for (let i = 0; i < newEdition.pages.length; i += batchSize) {
+          const chunk = newEdition.pages.slice(i, i + batchSize);
+          onUploadProgress?.(
+            `Uploading pages ${i + 1}–${Math.min(
+              i + chunk.length,
+              newEdition.pages.length
+            )} of ${newEdition.pages.length}...`
+          );
+
+          const chunkRes = await encryptedFetchJson<{
+            edition?: NewspaperEdition;
+          }>(`/api/editions/${encodeURIComponent(editionId)}/pages`, {
+            method: "POST",
+            body: { pages: chunk },
+          });
+
+          if (chunkRes.ok && chunkRes.data.edition) {
+            storedEdition = chunkRes.data.edition;
+          }
+        }
       }
     } catch {
-      // Fallback to in-memory state if request fails.
+      // Fallback to in-memory edition if offline.
     }
 
     setLoadedEditions((prev) => [storedEdition, ...prev]);
@@ -328,6 +412,31 @@ export function EpaperReader() {
     setZoom(100);
     setPan({ x: 0, y: 0 });
     setScreen("reader");
+  }
+
+  async function handleUpdateEdition(
+    editionId: string,
+    patch: EditionMetadataPatch
+  ) {
+    if (!isAdmin) return;
+    const { ok, data } = await encryptedFetchJson<{
+      edition?: NewspaperEdition;
+    }>(`/api/editions/${encodeURIComponent(editionId)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+
+    if (!ok || !data.edition) {
+      throw new Error("Failed to update issue");
+    }
+
+    const updated = data.edition;
+    setLoadedEditions((prev) =>
+      prev.map((ed) => (ed.id === updated.id ? updated : ed))
+    );
+    setSummaries((prev) =>
+      prev.map((s) => (s.id === updated.id ? toSummary(updated) : s))
+    );
   }
 
   async function handleDeleteEdition(editionId: string) {
@@ -354,6 +463,16 @@ export function EpaperReader() {
     setIsAdmin(false);
     setAdminUsername(null);
     setUploadOpen(false);
+    setEditingSummary(null);
+  }
+
+  function handleToggleBookmark() {
+    if (!currentPage) return;
+    setBookmarks((prev) =>
+      prev.includes(currentPage.id)
+        ? prev.filter((id) => id !== currentPage.id)
+        : [...prev, currentPage.id]
+    );
   }
 
   const existingHighlight = lookupTarget
@@ -452,6 +571,8 @@ export function EpaperReader() {
     return highlights.filter((h) => pageIds.has(h.pageId)).length;
   }, [highlights, pages]);
 
+  const bookmarkedSet = useMemo(() => new Set(bookmarks), [bookmarks]);
+
   const selectorEditions = useMemo(
     () =>
       summaries.map((s) => ({
@@ -475,9 +596,13 @@ export function EpaperReader() {
           isAdmin={isAdmin}
           adminUsername={adminUsername}
           loadingEditionId={loadingEditionId}
+          readingProgress={readingProgress}
           onOpenEdition={handleSelectEdition}
           onOpenUpload={() => {
             if (isAdmin) setUploadOpen(true);
+          }}
+          onEditEdition={(summary) => {
+            if (isAdmin) setEditingSummary(summary);
           }}
           onDeleteEdition={handleDeleteEdition}
           onOpenAdminLogin={() => setAdminLoginOpen(true)}
@@ -500,6 +625,14 @@ export function EpaperReader() {
             }))}
             onClose={() => setUploadOpen(false)}
             onEditionCreated={handleEditionCreated}
+          />
+        )}
+        {isAdmin && editingSummary && (
+          <EditEditionModal
+            key={editingSummary.id}
+            edition={editingSummary}
+            onClose={() => setEditingSummary(null)}
+            onSave={handleUpdateEdition}
           />
         )}
       </>
@@ -527,6 +660,9 @@ export function EpaperReader() {
         highlightsOpen={highlightsOpen}
         highlightCount={issueHighlightCount}
         clipMode={clipMode}
+        isBookmarked={
+          currentPage ? bookmarkedSet.has(currentPage.id) : false
+        }
         isFullscreen={isFullscreen}
         isAdmin={isAdmin}
         onSelectEdition={handleSelectEdition}
@@ -559,6 +695,7 @@ export function EpaperReader() {
           setClipMode((prev) => !prev);
           setLookupTarget(null);
         }}
+        onToggleBookmark={handleToggleBookmark}
         onOpenUpload={() => {
           if (isAdmin) setUploadOpen(true);
         }}
@@ -604,6 +741,7 @@ export function EpaperReader() {
           pages={pages}
           currentPageIndex={currentPageIndex}
           open={sidebarOpen}
+          bookmarkedPageIds={bookmarkedSet}
           onSelectPage={handleSelectPage}
         />
 

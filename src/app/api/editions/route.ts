@@ -75,8 +75,7 @@ export async function POST(request: Request) {
       !edition ||
       !edition.id ||
       !edition.publication ||
-      !Array.isArray(edition.pages) ||
-      edition.pages.length === 0
+      !Array.isArray(edition.pages)
     ) {
       const errBody = { error: "Invalid newspaper edition payload" };
       return NextResponse.json(
