@@ -1,1 +1,1 @@
-# Newstand
+# Newsstand
