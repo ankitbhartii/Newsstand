@@ -1,6 +1,7 @@
 "use client";
 
-import { Bookmark } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Bookmark, X } from "lucide-react";
 import type { NewspaperPage } from "@/data/epaper";
 
 interface ThumbnailRailProps {
@@ -9,6 +10,7 @@ interface ThumbnailRailProps {
   open: boolean;
   bookmarkedPageIds?: Set<string>;
   onSelectPage: (index: number) => void;
+  onCloseMobile?: () => void;
 }
 
 /** Collapsible thumbnail navigation drawer listing all pages in the active edition. */
@@ -18,7 +20,18 @@ export function ThumbnailRail({
   open,
   bookmarkedPageIds,
   onSelectPage,
+  onCloseMobile,
 }: ThumbnailRailProps) {
+  const activeThumbRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    activeThumbRef.current?.scrollIntoView({
+      block: "nearest",
+      behavior: "smooth",
+    });
+  }, [open, currentPageIndex]);
+
   if (!open) {
     return null;
   }
@@ -26,15 +39,27 @@ export function ThumbnailRail({
   return (
     <aside
       aria-label="Page thumbnails"
-      className="w-52 shrink-0 overflow-y-auto border-r border-[var(--hairline)] bg-[var(--bg-card)] p-3"
+      className="animate-slide-in fixed inset-y-0 left-0 z-30 w-52 shrink-0 overflow-y-auto border-r border-[var(--hairline)] bg-[var(--bg-card)] p-3 shadow-2xl md:static md:z-auto md:shadow-none"
     >
       <div className="mb-3 flex items-center justify-between px-1">
         <span className="text-[12px] font-medium text-[var(--text-secondary)]">
           Pages
         </span>
-        <span className="font-mono text-[12px] tabular-nums text-[var(--text-muted)]">
-          {pages.length}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12px] tabular-nums text-[var(--text-muted)]">
+            {pages.length}
+          </span>
+          {onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close page thumbnails"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] md:hidden"
+            >
+              <X size={14} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-col gap-3">
@@ -43,8 +68,14 @@ export function ThumbnailRail({
           return (
             <button
               key={page.id}
+              ref={isSelected ? activeThumbRef : null}
               type="button"
-              onClick={() => onSelectPage(index)}
+              onClick={() => {
+                onSelectPage(index);
+                if (onCloseMobile && window.innerWidth < 768) {
+                  onCloseMobile();
+                }
+              }}
               aria-current={isSelected ? "page" : undefined}
               className={`group flex flex-col rounded-[8px] border p-2 text-left transition-[border-color,background-color] duration-150 [transition-timing-function:var(--ease-craft)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] ${
                 isSelected
@@ -58,6 +89,8 @@ export function ThumbnailRail({
                   <img
                     src={page.thumbnailUrl || page.imageUrl}
                     alt={`Page ${page.pageNumber}`}
+                    loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover object-top"
                   />
                 ) : (

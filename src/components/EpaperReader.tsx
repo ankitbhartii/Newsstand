@@ -16,48 +16,60 @@ import {
   type WordSelectionTarget,
 } from "@/components/WordLookupPopover";
 import {
+  buildEditionSummary,
   SAMPLE_EDITIONS,
+  type EditionMetadataPatch,
+  type EditionSummary,
   type NewspaperArticle,
   type NewspaperEdition,
+  type NewspaperPage,
+  type PublicationCategory,
   type ReaderHighlight,
 } from "@/data/epaper";
 import { encryptedFetchJson } from "@/lib/cryptoTransport";
-import type {
-  EditionMetadataPatch,
-  EditionSummary,
-} from "@/lib/serverEditionStore";
 
 const HIGHLIGHTS_STORAGE_KEY = "epaper-reader-highlights-v1";
 const PROGRESS_STORAGE_KEY = "epaper-reading-progress-v1";
 const BOOKMARKS_STORAGE_KEY = "epaper-bookmarks-v1";
 const MYLIST_STORAGE_KEY = "epaper-mylist-v1";
 
-function toSummary(ed: NewspaperEdition): EditionSummary {
-  const cover = ed.pages[0];
-  const searchParts: string[] = [];
-  for (const p of ed.pages) {
-    if (p.extractedText) searchParts.push(p.extractedText.slice(0, 600));
-    for (const a of p.articles ?? []) {
-      searchParts.push(a.headline, a.summary);
+/** Keep encrypted upload chunks well under Vercel's 4.5MB serverless body limit. */
+const MAX_UPLOAD_CHUNK_BYTES = 1_800_000;
+
+function packPageChunks(pages: NewspaperPage[]): NewspaperPage[][] {
+  const chunks: NewspaperPage[][] = [];
+  let current: NewspaperPage[] = [];
+  let currentBytes = 0;
+
+  for (const page of pages) {
+    const estBytes =
+      (page.imageUrl?.length ?? 0) +
+      (page.thumbnailUrl?.length ?? 0) +
+      (page.extractedText?.length ?? 0) +
+      (page.textBoxes?.length ?? 0) * 140;
+
+    if (
+      current.length > 0 &&
+      (currentBytes + estBytes > MAX_UPLOAD_CHUNK_BYTES || current.length >= 3)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
     }
+
+    current.push(page);
+    currentBytes += estBytes;
   }
-  return {
-    id: ed.id,
-    publication: ed.publication,
-    category: ed.category,
-    name: ed.name,
-    city: ed.city,
-    date: ed.date,
-    isUploaded: ed.isUploaded,
-    pageCount: ed.pages.length,
-    coverThumbnailUrl: cover?.thumbnailUrl || cover?.imageUrl,
-    coverHeadline: cover?.articles?.[0]?.headline,
-    coverSummary: cover?.articles?.[0]?.summary,
-    searchText: searchParts.join(" ").slice(0, 4000),
-  };
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
 }
 
-const SAMPLE_SUMMARIES: EditionSummary[] = SAMPLE_EDITIONS.map(toSummary);
+const SAMPLE_SUMMARIES: EditionSummary[] = SAMPLE_EDITIONS.map((ed) =>
+  buildEditionSummary(ed)
+);
 
 /**
  * Root ePaper application combining the lazy-loaded Newsstand Home Page,
@@ -109,7 +121,28 @@ export function EpaperReader() {
   const [missingDateNotice, setMissingDateNotice] = useState<string | null>(
     null
   );
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const clientPrefsLoadedRef = useRef(false);
+
+  const showNotice = useCallback((message: string) => {
+    setStatusNotice(message);
+  }, []);
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const timer = setTimeout(() => setStatusNotice(null), 3200);
+    return () => clearTimeout(timer);
+  }, [statusNotice]);
+
+  const statusToastEl = statusNotice ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className="animate-craft-rise fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-2 text-[13px] font-medium text-[var(--text-primary)] shadow-[0_8px_24px_rgba(0,0,0,0.3)]"
+    >
+      {statusNotice}
+    </div>
+  ) : null;
 
   useEffect(() => {
     encryptedFetchJson<{ summaries?: EditionSummary[] }>("/api/editions")
@@ -117,7 +150,12 @@ export function EpaperReader() {
         if (!ok) return;
         const serverSummaries = data.summaries ?? [];
         if (serverSummaries.length > 0) {
-          setSummaries([...serverSummaries, ...SAMPLE_SUMMARIES]);
+          // Merge server + sample summaries, deduplicate by id.
+          setSummaries((prev) => {
+            const byId = new Map(prev.map((s) => [s.id, s]));
+            for (const s of serverSummaries) byId.set(s.id, s);
+            return Array.from(byId.values());
+          });
         }
       })
       .catch(() => {
@@ -135,6 +173,57 @@ export function EpaperReader() {
       .catch(() => {
         // Ignore session check failure.
       });
+
+    // Support direct ?issue=<id> deep links or browser reload while reading.
+    const initialIssueId = new URLSearchParams(window.location.search).get(
+      "issue"
+    );
+    if (initialIssueId) {
+      let savedPage = 0;
+      try {
+        const rawProg = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+        if (rawProg) {
+          savedPage =
+            (JSON.parse(rawProg) as Record<string, number>)[initialIssueId] ??
+            0;
+        }
+      } catch {
+        savedPage = 0;
+      }
+
+      const sampleMatch = SAMPLE_EDITIONS.find(
+        (ed) => ed.id === initialIssueId
+      );
+      if (sampleMatch) {
+        queueMicrotask(() => {
+          setActiveEditionId(sampleMatch.id);
+          setSelectedDate(sampleMatch.date);
+          setCurrentPageIndex(
+            Math.max(0, Math.min(sampleMatch.pages.length - 1, savedPage))
+          );
+          setScreen("reader");
+        });
+      } else {
+        encryptedFetchJson<{ edition?: NewspaperEdition }>(
+          `/api/editions/${encodeURIComponent(initialIssueId)}`
+        )
+          .then(({ ok, data }) => {
+            if (!ok || !data.edition) return;
+            const ed = data.edition;
+            setLoadedEditions((prev) => [
+              ed,
+              ...prev.filter((item) => item.id !== ed.id),
+            ]);
+            setActiveEditionId(ed.id);
+            setSelectedDate(ed.date);
+            setCurrentPageIndex(
+              Math.max(0, Math.min(ed.pages.length - 1, savedPage))
+            );
+            setScreen("reader");
+          })
+          .catch(() => null);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -155,6 +244,9 @@ export function EpaperReader() {
         const savedList = window.localStorage.getItem(MYLIST_STORAGE_KEY);
         if (savedList) {
           setMyList(JSON.parse(savedList) as string[]);
+        }
+        if (window.innerWidth < 768) {
+          setSidebarOpen(false);
         }
       } catch {
         // Ignore storage read errors.
@@ -245,6 +337,14 @@ export function EpaperReader() {
     setPan({ x: 0, y: 0 });
   }, [activeEditionId, pages.length, recordPageProgress]);
 
+  const handleZoomChange = useCallback((nextZoom: number) => {
+    const clamped = Math.max(75, Math.min(225, nextZoom));
+    setZoom(clamped);
+    if (clamped <= 100) {
+      setPan({ x: 0, y: 0 });
+    }
+  }, []);
+
   useEffect(() => {
     if (screen !== "reader") return;
 
@@ -262,6 +362,8 @@ export function EpaperReader() {
       if (event.key === "Escape") {
         setLookupTarget(null);
         setClipMode(false);
+        setSearchOpen(false);
+        setHighlightsOpen(false);
       } else if (event.key === "ArrowLeft") {
         handlePrevPage();
       } else if (event.key === "ArrowRight") {
@@ -269,7 +371,11 @@ export function EpaperReader() {
       } else if (event.key === "=" || event.key === "+") {
         setZoom((z) => Math.min(225, z + 25));
       } else if (event.key === "-") {
-        setZoom((z) => Math.max(75, z - 25));
+        setZoom((z) => {
+          const next = Math.max(75, z - 25);
+          if (next <= 100) setPan({ x: 0, y: 0 });
+          return next;
+        });
       } else if (event.key === "0") {
         setZoom(100);
         setPan({ x: 0, y: 0 });
@@ -280,16 +386,50 @@ export function EpaperReader() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleNextPage, handlePrevPage, screen]);
 
+  const selectEditionRef = useRef<(id: string, pushHistory?: boolean) => void>(
+    () => {}
+  );
+
   useEffect(() => {
     function onFullscreenChange() {
       setIsFullscreen(Boolean(document.fullscreenElement));
     }
+    function onPopState() {
+      const issueParam = new URLSearchParams(window.location.search).get(
+        "issue"
+      );
+      if (!issueParam) {
+        setLookupTarget(null);
+        setClipMode(false);
+        setScreen("home");
+      } else {
+        selectEditionRef.current(issueParam, false);
+      }
+    }
     document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () =>
+    window.addEventListener("popstate", onPopState);
+    return () => {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
+      window.removeEventListener("popstate", onPopState);
+    };
   }, []);
 
-  async function handleSelectEdition(editionId: string) {
+  // Preload previous and next pages so page turns feel instantaneous.
+  useEffect(() => {
+    if (screen !== "reader") return;
+    const neighbors = [
+      pages[currentPageIndex + 1]?.imageUrl,
+      pages[currentPageIndex - 1]?.imageUrl,
+    ];
+    for (const url of neighbors) {
+      if (url) {
+        const img = new window.Image();
+        img.src = url;
+      }
+    }
+  }, [screen, currentPageIndex, pages]);
+
+  async function handleSelectEdition(editionId: string, pushHistory = true) {
     let targetEdition = loadedEditions.find((ed) => ed.id === editionId);
 
     if (!targetEdition) {
@@ -297,6 +437,7 @@ export function EpaperReader() {
       try {
         const { ok, data } = await encryptedFetchJson<{
           edition?: NewspaperEdition;
+          error?: string;
         }>(`/api/editions/${encodeURIComponent(editionId)}`);
         if (ok && data.edition) {
           targetEdition = data.edition;
@@ -304,7 +445,11 @@ export function EpaperReader() {
             data.edition!,
             ...prev.filter((e) => e.id !== data.edition!.id),
           ]);
+        } else {
+          showNotice(data?.error || "Could not load issue");
         }
+      } catch {
+        showNotice("Network error while loading issue");
       } finally {
         setLoadingEditionId(null);
       }
@@ -329,7 +474,18 @@ export function EpaperReader() {
     setZoom(100);
     setPan({ x: 0, y: 0 });
     setScreen("reader");
+
+    if (pushHistory && typeof window !== "undefined") {
+      const nextUrl = `?issue=${encodeURIComponent(targetEdition.id)}`;
+      if (window.location.search !== nextUrl) {
+        window.history.pushState({ issueId: targetEdition.id }, "", nextUrl);
+      }
+    }
   }
+
+  useEffect(() => {
+    selectEditionRef.current = handleSelectEdition;
+  });
 
   function handleDateChange(newDate: string) {
     setSelectedDate(newDate);
@@ -364,51 +520,86 @@ export function EpaperReader() {
     newEdition: NewspaperEdition,
     onUploadProgress?: (message: string) => void
   ) {
-    if (!isAdmin) return;
-    let storedEdition = newEdition;
+    if (!isAdmin) {
+      throw new Error("Admin authentication required");
+    }
+
+    onUploadProgress?.("Creating issue record...");
+    const initRes = await encryptedFetchJson<{
+      edition?: NewspaperEdition;
+      error?: string;
+    }>("/api/editions", {
+      method: "POST",
+      body: { edition: { ...newEdition, pages: [] } },
+    });
+
+    if (!initRes.ok || !initRes.data.edition) {
+      throw new Error(
+        initRes.data?.error ||
+          "Could not initialize issue on server (check admin session)"
+      );
+    }
+
+    const editionId = initRes.data.edition.id;
+    let storedEdition = initRes.data.edition;
+    const chunks = packPageChunks(newEdition.pages);
+    let uploadedCount = 0;
 
     try {
-      onUploadProgress?.("Creating issue record...");
-      const initRes = await encryptedFetchJson<{ edition?: NewspaperEdition }>(
-        "/api/editions",
-        {
+      for (const chunk of chunks) {
+        const fromPage = uploadedCount + 1;
+        const toPage = uploadedCount + chunk.length;
+        onUploadProgress?.(
+          `Uploading pages ${fromPage}–${toPage} of ${newEdition.pages.length}...`
+        );
+
+        let chunkRes = await encryptedFetchJson<{
+          edition?: NewspaperEdition;
+          error?: string;
+        }>(`/api/editions/${encodeURIComponent(editionId)}/pages`, {
           method: "POST",
-          body: { edition: { ...newEdition, pages: [] } },
-        }
-      );
+          body: { pages: chunk },
+        });
 
-      if (initRes.ok && initRes.data.edition) {
-        const editionId = initRes.data.edition.id;
-        storedEdition = initRes.data.edition;
-        const batchSize = 2;
-
-        for (let i = 0; i < newEdition.pages.length; i += batchSize) {
-          const chunk = newEdition.pages.slice(i, i + batchSize);
-          onUploadProgress?.(
-            `Uploading pages ${i + 1}–${Math.min(
-              i + chunk.length,
-              newEdition.pages.length
-            )} of ${newEdition.pages.length}...`
-          );
-
-          const chunkRes = await encryptedFetchJson<{
+        // One automatic retry on transient failure before aborting.
+        if (!chunkRes.ok) {
+          chunkRes = await encryptedFetchJson<{
             edition?: NewspaperEdition;
+            error?: string;
           }>(`/api/editions/${encodeURIComponent(editionId)}/pages`, {
             method: "POST",
             body: { pages: chunk },
           });
-
-          if (chunkRes.ok && chunkRes.data.edition) {
-            storedEdition = chunkRes.data.edition;
-          }
         }
+
+        if (!chunkRes.ok || !chunkRes.data.edition) {
+          throw new Error(
+            chunkRes.data?.error ||
+              `Failed uploading pages ${fromPage}–${toPage}`
+          );
+        }
+
+        storedEdition = chunkRes.data.edition;
+        uploadedCount = toPage;
       }
-    } catch {
-      // Fallback to in-memory edition if offline.
+    } catch (err) {
+      // Clean up incomplete server edition so readers never see partial uploads.
+      await encryptedFetchJson(`/api/editions/${encodeURIComponent(editionId)}`, {
+        method: "DELETE",
+      }).catch(() => null);
+      throw err instanceof Error
+        ? err
+        : new Error("Failed while uploading edition pages");
     }
 
-    setLoadedEditions((prev) => [storedEdition, ...prev]);
-    setSummaries((prev) => [toSummary(storedEdition), ...prev]);
+    setLoadedEditions((prev) => [
+      storedEdition,
+      ...prev.filter((ed) => ed.id !== storedEdition.id),
+    ]);
+    setSummaries((prev) => [
+      buildEditionSummary(storedEdition, true),
+      ...prev.filter((s) => s.id !== storedEdition.id),
+    ]);
     setActiveEditionId(storedEdition.id);
     setSelectedDate(storedEdition.date);
     setCurrentPageIndex(0);
@@ -419,6 +610,15 @@ export function EpaperReader() {
     setZoom(100);
     setPan({ x: 0, y: 0 });
     setScreen("reader");
+    showNotice(`Published ${storedEdition.publication}`);
+
+    if (typeof window !== "undefined") {
+      window.history.pushState(
+        { issueId: storedEdition.id },
+        "",
+        `?issue=${encodeURIComponent(storedEdition.id)}`
+      );
+    }
   }
 
   async function handleUpdateEdition(
@@ -442,26 +642,36 @@ export function EpaperReader() {
       prev.map((ed) => (ed.id === updated.id ? updated : ed))
     );
     setSummaries((prev) =>
-      prev.map((s) => (s.id === updated.id ? toSummary(updated) : s))
+      prev.map((s) =>
+        s.id === updated.id ? buildEditionSummary(updated, true) : s
+      )
     );
+    showNotice("Issue updated");
   }
 
   async function handleDeleteEdition(editionId: string) {
     if (!isAdmin) return;
     try {
-      const { ok } = await encryptedFetchJson<{ deleted?: boolean }>(
-        `/api/editions/${encodeURIComponent(editionId)}`,
-        { method: "DELETE" }
-      );
-      if (!ok) return;
+      const { ok, data } = await encryptedFetchJson<{
+        deleted?: boolean;
+        error?: string;
+      }>(`/api/editions/${encodeURIComponent(editionId)}`, { method: "DELETE" });
+      if (!ok) {
+        showNotice(data?.error || "Could not delete issue");
+        return;
+      }
       setSummaries((prev) => prev.filter((s) => s.id !== editionId));
       setLoadedEditions((prev) => prev.filter((ed) => ed.id !== editionId));
+      showNotice("Issue deleted");
       if (activeEditionId === editionId) {
         setActiveEditionId(SAMPLE_EDITIONS[0].id);
         setScreen("home");
+        if (typeof window !== "undefined" && window.location.search) {
+          window.history.pushState({}, "", window.location.pathname);
+        }
       }
     } catch {
-      // Ignore network errors.
+      showNotice("Network error while deleting issue");
     }
   }
 
@@ -497,6 +707,20 @@ export function EpaperReader() {
           h.word.toLowerCase() === lookupTarget.word.toLowerCase()
       )
     : undefined;
+
+  /** Deduplicated publication list for the Upload modal quick-select chips. */
+  const existingPublications = useMemo(() => {
+    const seen = new Map<string, PublicationCategory>();
+    for (const s of summaries) {
+      if (!seen.has(s.publication)) {
+        seen.set(s.publication, s.category);
+      }
+    }
+    return Array.from(seen.entries()).map(([name, category]) => ({
+      name,
+      category,
+    }));
+  }, [summaries]);
 
   function handleSaveHighlight(color: ReaderHighlight["color"], note: string) {
     if (!lookupTarget) return;
@@ -636,10 +860,7 @@ export function EpaperReader() {
         {isAdmin && (
           <UploadEditionModal
             open={uploadOpen}
-            existingPublications={summaries.map((s) => ({
-              name: s.publication,
-              category: s.category,
-            }))}
+            existingPublications={existingPublications}
             onClose={() => setUploadOpen(false)}
             onEditionCreated={handleEditionCreated}
           />
@@ -652,6 +873,7 @@ export function EpaperReader() {
             onSave={handleUpdateEdition}
           />
         )}
+        {statusToastEl}
       </>
     );
   }
@@ -686,9 +908,10 @@ export function EpaperReader() {
         onChangeDate={handleDateChange}
         onPrevPage={handlePrevPage}
         onNextPage={handleNextPage}
+        onSelectPage={handleSelectPage}
         onSelectSection={handleSelectSection}
-        onZoomIn={() => setZoom((z) => Math.min(225, z + 25))}
-        onZoomOut={() => setZoom((z) => Math.max(75, z - 25))}
+        onZoomIn={() => handleZoomChange(zoom + 25)}
+        onZoomOut={() => handleZoomChange(zoom - 25)}
         onResetView={() => {
           setZoom(100);
           setPan({ x: 0, y: 0 });
@@ -723,6 +946,12 @@ export function EpaperReader() {
           setMissingDateNotice(null);
           setClipMode(false);
           setScreen("home");
+          if (
+            typeof window !== "undefined" &&
+            window.location.search.includes("issue=")
+          ) {
+            window.history.pushState({}, "", window.location.pathname);
+          }
         }}
       />
 
@@ -760,6 +989,7 @@ export function EpaperReader() {
           open={sidebarOpen}
           bookmarkedPageIds={bookmarkedSet}
           onSelectPage={handleSelectPage}
+          onCloseMobile={() => setSidebarOpen(false)}
         />
 
         {viewMode === "page" ? (
@@ -778,7 +1008,7 @@ export function EpaperReader() {
             activeLookupWord={lookupTarget?.word ?? null}
             highlights={highlights}
             onPanChange={setPan}
-            onZoomChange={setZoom}
+            onZoomChange={handleZoomChange}
             onPrevPage={handlePrevPage}
             onNextPage={handleNextPage}
             onSelectArticle={handleSelectArticle}
@@ -833,14 +1063,12 @@ export function EpaperReader() {
       {isAdmin && (
         <UploadEditionModal
           open={uploadOpen}
-          existingPublications={summaries.map((s) => ({
-            name: s.publication,
-            category: s.category,
-          }))}
+          existingPublications={existingPublications}
           onClose={() => setUploadOpen(false)}
           onEditionCreated={handleEditionCreated}
         />
       )}
+      {statusToastEl}
     </div>
   );
 }

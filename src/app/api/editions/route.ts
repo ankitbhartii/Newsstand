@@ -6,9 +6,9 @@ import {
   verifyAdminSessionToken,
 } from "@/lib/adminAuth";
 import {
-  decryptEnvelope,
   deriveSharedKeyForHeader,
   encryptWithSharedKey,
+  parseEncryptedOrPlainBody,
   type EncryptedEnvelope,
 } from "@/lib/apiCrypto";
 import {
@@ -26,16 +26,20 @@ export async function GET(request: Request) {
   if (keyId && clientKey) {
     try {
       const sharedKey = deriveSharedKeyForHeader(keyId, clientKey);
-      return NextResponse.json(encryptWithSharedKey(payload, sharedKey));
+      return NextResponse.json(encryptWithSharedKey(payload, sharedKey), {
+        headers: { "Cache-Control": "no-store" },
+      });
     } catch {
       return NextResponse.json(
-        { error: "Invalid encryption handshake" },
+        { error: "Invalid or expired encryption handshake" },
         { status: 400 }
       );
     }
   }
 
-  return NextResponse.json(payload);
+  return NextResponse.json(payload, {
+    headers: { "Cache-Control": "no-store" },
+  });
 }
 
 export async function POST(request: Request) {
@@ -47,14 +51,17 @@ export async function POST(request: Request) {
       | { edition?: NewspaperEdition };
 
     let edition: NewspaperEdition | undefined;
-    if ("encrypted" in rawBody && rawBody.encrypted) {
-      const decrypted = decryptEnvelope<{ edition?: NewspaperEdition }>(
+    try {
+      const parsed = parseEncryptedOrPlainBody<{ edition?: NewspaperEdition }>(
         rawBody
       );
-      edition = decrypted.data.edition;
-      sharedKey = decrypted.sharedKey;
-    } else {
-      edition = (rawBody as { edition?: NewspaperEdition }).edition;
+      edition = parsed.data.edition;
+      sharedKey = parsed.sharedKey;
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid or expired encryption handshake" },
+        { status: 400 }
+      );
     }
 
     const cookieStore = await cookies();

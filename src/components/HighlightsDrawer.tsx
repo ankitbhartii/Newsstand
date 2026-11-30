@@ -39,7 +39,7 @@ export function HighlightsDrawer({
   return (
     <aside
       aria-label="Saved highlights and notes"
-      className="flex w-72 shrink-0 flex-col border-l border-[var(--hairline)] bg-[var(--bg-card)]"
+      className="animate-craft-rise fixed inset-y-0 right-0 z-30 flex w-72 shrink-0 flex-col border-l border-[var(--hairline)] bg-[var(--bg-card)] shadow-2xl md:static md:z-auto md:shadow-none"
     >
       <div className="flex h-12 items-center justify-between border-b border-[var(--hairline)] px-4">
         <div className="flex items-center gap-2">

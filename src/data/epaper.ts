@@ -102,6 +102,70 @@ export interface NewspaperEdition {
   pages: NewspaperPage[];
 }
 
+export interface EditionSummary {
+  id: string;
+  publication: string;
+  category: PublicationCategory;
+  name: string;
+  city: string;
+  date: string;
+  isUploaded?: boolean;
+  pageCount: number;
+  coverThumbnailUrl?: string;
+  coverHeadline?: string;
+  coverSummary?: string;
+  searchText: string;
+}
+
+export interface EditionMetadataPatch {
+  publication?: string;
+  category?: PublicationCategory;
+  name?: string;
+  city?: string;
+  date?: string;
+  sectionRules?: Array<{ from: number; to: number; section: string }>;
+}
+
+/**
+ * Builds a lightweight searchable summary from a full edition without retaining
+ * heavy per-page text boxes or article arrays.
+ */
+export function buildEditionSummary(
+  ed: NewspaperEdition,
+  isUploadedOverride?: boolean
+): EditionSummary {
+  const cover = ed.pages[0];
+  const searchParts: string[] = [];
+  for (const p of ed.pages) {
+    if (p.extractedText) searchParts.push(p.extractedText.slice(0, 600));
+    for (const a of p.articles ?? []) {
+      searchParts.push(a.headline, a.summary);
+    }
+  }
+
+  return {
+    id: ed.id,
+    publication: ed.publication,
+    category: ed.category,
+    name: ed.name,
+    city: ed.city,
+    date: ed.date,
+    isUploaded: isUploadedOverride ?? ed.isUploaded,
+    pageCount: ed.pages.length,
+    coverThumbnailUrl: cover?.thumbnailUrl || cover?.imageUrl,
+    coverHeadline: cover?.articles?.[0]?.headline,
+    coverSummary: cover?.articles?.[0]?.summary,
+    searchText: searchParts.join(" ").slice(0, 4000),
+  };
+}
+
+/** Normalizes a clicked or typed token for highlight matching and dictionary lookup. */
+export function normalizeLookupToken(token: string): string {
+  return token
+    .toLowerCase()
+    .replace(/^[^a-z0-9]+|[^a-z0-9'-]+$/g, "");
+}
+
 export const DEFAULT_PUBLICATION_NAME = "The Daily Broadsheet";
 
 export const SAMPLE_EDITIONS: NewspaperEdition[] = [

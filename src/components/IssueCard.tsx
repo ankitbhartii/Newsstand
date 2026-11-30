@@ -1,5 +1,6 @@
 "use client";
 
+import { memo, useEffect, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -8,7 +9,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import type { EditionSummary } from "@/lib/serverEditionStore";
+import type { EditionSummary } from "@/data/epaper";
 
 interface IssueCardProps {
   edition: EditionSummary;
@@ -27,9 +28,9 @@ interface IssueCardProps {
 
 /**
  * Netflix-style poster card for a newspaper or magazine issue with reading progress bar,
- * My List toggle, More Info trigger, and Admin quick actions.
+ * My List toggle, More Info trigger, and safe two-step Admin delete actions.
  */
-export function IssueCard({
+export const IssueCard = memo(function IssueCard({
   edition,
   rankIndex,
   savedPageIdx,
@@ -43,6 +44,14 @@ export function IssueCard({
   onEditEdition,
   onDeleteEdition,
 }: IssueCardProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const timer = setTimeout(() => setConfirmDelete(false), 3200);
+    return () => clearTimeout(timer);
+  }, [confirmDelete]);
+
   const progressPct =
     savedPageIdx > 0 && edition.pageCount > 0
       ? Math.min(
@@ -53,8 +62,8 @@ export function IssueCard({
 
   return (
     <article
-      className={`group relative flex shrink-0 flex-col rounded-[12px] border border-[var(--hairline)] bg-[var(--bg-card)] p-3 shadow-[var(--shadow-card)] transition-[border-color,background-color] duration-150 [transition-timing-function:var(--ease-craft)] hover:border-[var(--hairline-strong)] hover:bg-[var(--bg-raised)]/60 ${
-        variant === "rail" ? "w-[220px] sm:w-[236px]" : "w-full"
+      className={`group relative flex shrink-0 flex-col rounded-[12px] border border-[var(--hairline)] bg-[var(--bg-card)] p-3 shadow-[var(--shadow-card)] transition-[border-color,background-color,transform,box-shadow] duration-200 [transition-timing-function:var(--ease-craft)] hover:-translate-y-0.5 hover:border-[var(--hairline-strong)] hover:bg-[var(--bg-raised)]/65 hover:shadow-[0_14px_30px_rgba(0,0,0,0.22)] ${
+        variant === "rail" ? "w-[216px] sm:w-[236px]" : "w-full"
       }`}
     >
       <div className="relative flex items-end gap-2">
@@ -77,7 +86,9 @@ export function IssueCard({
             <img
               src={edition.coverThumbnailUrl}
               alt={`${edition.publication} front page`}
-              className="h-full w-full object-cover object-top transition-transform duration-300 [transition-timing-function:var(--ease-craft)] group-hover:scale-[1.02]"
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover object-top transition-transform duration-300 [transition-timing-function:var(--ease-craft)] group-hover:scale-[1.03]"
             />
           ) : (
             <div className="flex h-full w-full flex-col justify-between p-4">
@@ -106,10 +117,10 @@ export function IssueCard({
           )}
 
           {progressPct > 0 && (
-            <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40">
+            <div className="absolute inset-x-0 bottom-0 h-1 bg-black/45">
               <div
                 style={{ width: `${progressPct}%` }}
-                className="h-full bg-[var(--accent)]"
+                className="h-full bg-[var(--accent)] transition-[width] duration-200"
               />
             </div>
           )}
@@ -191,16 +202,37 @@ export function IssueCard({
             </button>
             <button
               type="button"
-              onClick={() => onDeleteEdition(edition.id)}
-              aria-label={`Delete ${edition.publication}`}
-              title="Delete issue"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] hover:text-[var(--negative)]"
+              onClick={() => {
+                if (confirmDelete) {
+                  setConfirmDelete(false);
+                  onDeleteEdition(edition.id);
+                } else {
+                  setConfirmDelete(true);
+                }
+              }}
+              aria-label={
+                confirmDelete
+                  ? `Confirm delete ${edition.publication}`
+                  : `Delete ${edition.publication}`
+              }
+              title={
+                confirmDelete ? "Click again to confirm delete" : "Delete issue"
+              }
+              className={`inline-flex h-8 shrink-0 items-center justify-center rounded-[6px] border transition-[background-color,color,border-color,padding] duration-150 ${
+                confirmDelete
+                  ? "border-[var(--negative)] bg-[var(--negative)] px-2 font-mono text-[11px] font-medium text-white"
+                  : "w-8 border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] hover:text-[var(--negative)]"
+              }`}
             >
-              <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
+              {confirmDelete ? (
+                <span>Confirm</span>
+              ) : (
+                <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
+              )}
             </button>
           </>
         )}
       </div>
     </article>
   );
-}
+});

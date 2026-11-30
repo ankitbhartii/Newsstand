@@ -6,8 +6,8 @@ import {
   verifyAdminCredentials,
 } from "@/lib/adminAuth";
 import {
-  decryptEnvelope,
   encryptWithSharedKey,
+  parseEncryptedOrPlainBody,
   type EncryptedEnvelope,
 } from "@/lib/apiCrypto";
 import {
@@ -37,12 +37,15 @@ export async function POST(request: Request) {
       | LoginPayload;
 
     let payload: LoginPayload;
-    if ("encrypted" in rawBody && rawBody.encrypted) {
-      const decrypted = decryptEnvelope<LoginPayload>(rawBody);
-      payload = decrypted.data;
-      sharedKey = decrypted.sharedKey;
-    } else {
-      payload = rawBody as LoginPayload;
+    try {
+      const parsed = parseEncryptedOrPlainBody<LoginPayload>(rawBody);
+      payload = parsed.data;
+      sharedKey = parsed.sharedKey;
+    } catch {
+      return NextResponse.json(
+        { authenticated: false, error: "Invalid or expired encryption handshake" },
+        { status: 400 }
+      );
     }
 
     const rateCheck = checkLoginRateLimit(clientIp);

@@ -1,20 +1,20 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import type { EditionMetadataPatch } from "@/data/epaper";
 import {
   ADMIN_COOKIE_NAME,
   verifyAdminSessionToken,
 } from "@/lib/adminAuth";
 import {
-  decryptEnvelope,
   deriveSharedKeyForHeader,
   encryptWithSharedKey,
+  parseEncryptedOrPlainBody,
   type EncryptedEnvelope,
 } from "@/lib/apiCrypto";
 import {
   getServerEdition,
   removeServerEdition,
   updateServerEditionMetadata,
-  type EditionMetadataPatch,
 } from "@/lib/serverEditionStore";
 
 function maybeEncrypt(request: Request, payload: unknown): unknown {
@@ -34,17 +34,37 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const keyId = request.headers.get("x-e2ee-key-id");
+  const clientKey = request.headers.get("x-e2ee-client-key");
+  let sharedKey: Buffer | null = null;
+
+  if (keyId && clientKey) {
+    try {
+      sharedKey = deriveSharedKeyForHeader(keyId, clientKey);
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid or expired encryption handshake" },
+        { status: 400 }
+      );
+    }
+  }
+
   const { id } = await context.params;
   const edition = await getServerEdition(id);
 
   if (!edition) {
+    const errBody = { error: "Newspaper edition not found" };
     return NextResponse.json(
-      maybeEncrypt(request, { error: "Newspaper edition not found" }),
+      sharedKey ? encryptWithSharedKey(errBody, sharedKey) : errBody,
       { status: 404 }
     );
   }
 
-  return NextResponse.json(maybeEncrypt(request, { edition }));
+  const okBody = { edition };
+  return NextResponse.json(
+    sharedKey ? encryptWithSharedKey(okBody, sharedKey) : okBody,
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function PATCH(
@@ -59,12 +79,15 @@ export async function PATCH(
       | EditionMetadataPatch;
 
     let patch: EditionMetadataPatch;
-    if ("encrypted" in rawBody && rawBody.encrypted) {
-      const decrypted = decryptEnvelope<EditionMetadataPatch>(rawBody);
-      patch = decrypted.data;
-      sharedKey = decrypted.sharedKey;
-    } else {
-      patch = rawBody as EditionMetadataPatch;
+    try {
+      const parsed = parseEncryptedOrPlainBody<EditionMetadataPatch>(rawBody);
+      patch = parsed.data;
+      sharedKey = parsed.sharedKey;
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid or expired encryption handshake" },
+        { status: 400 }
+      );
     }
 
     const cookieStore = await cookies();
@@ -98,7 +121,7 @@ export async function PATCH(
     const errBody = { error: "Failed to update edition" };
     return NextResponse.json(
       sharedKey ? encryptWithSharedKey(errBody, sharedKey) : errBody,
-      { status: 400 }
+      { status: 500 }
     );
   }
 }

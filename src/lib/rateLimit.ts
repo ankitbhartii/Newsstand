@@ -5,6 +5,7 @@ interface AttemptRecord {
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
+const MAX_STORE_ENTRIES = 500;
 
 const globalForRateLimit = globalThis as typeof globalThis & {
   __epaperLoginAttempts?: Map<string, AttemptRecord>;
@@ -17,6 +18,15 @@ function getStore(): Map<string, AttemptRecord> {
   return globalForRateLimit.__epaperLoginAttempts;
 }
 
+function pruneExpired(store: Map<string, AttemptRecord>, now: number): void {
+  if (store.size <= MAX_STORE_ENTRIES) return;
+  for (const [key, rec] of store) {
+    if (now > rec.resetAt) {
+      store.delete(key);
+    }
+  }
+}
+
 /** Checks if an IP has exceeded the failed login attempt limit. */
 export function checkLoginRateLimit(ip: string): {
   allowed: boolean;
@@ -27,6 +37,7 @@ export function checkLoginRateLimit(ip: string): {
   const record = store.get(ip);
 
   if (!record || now > record.resetAt) {
+    if (record) store.delete(ip);
     return { allowed: true, retryAfterSeconds: 0 };
   }
 
@@ -45,6 +56,7 @@ export function checkLoginRateLimit(ip: string): {
 export function recordFailedLogin(ip: string): void {
   const store = getStore();
   const now = Date.now();
+  pruneExpired(store, now);
   const record = store.get(ip);
 
   if (!record || now > record.resetAt) {

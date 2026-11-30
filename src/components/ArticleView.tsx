@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowLeft, Minus, Plus } from "lucide-react";
 import type { WordSelectionTarget } from "@/components/WordLookupPopover";
-import type {
-  NewspaperArticle,
-  NewspaperPage,
-  ReaderHighlight,
+import {
+  normalizeLookupToken,
+  type NewspaperArticle,
+  type NewspaperPage,
+  type ReaderHighlight,
 } from "@/data/epaper";
 
 interface ArticleViewProps {
@@ -56,7 +57,18 @@ export function ArticleView({
   const [fontSize, setFontSize] = useState(17);
   const articles = page.articles ?? [];
   const activeArticle = selectedArticle ?? articles[0] ?? null;
-  const pageHighlights = highlights.filter((h) => h.pageId === page.id);
+
+  const highlightByWord = useMemo(() => {
+    const map = new Map<string, ReaderHighlight>();
+    for (const h of highlights) {
+      if (h.pageId === page.id) {
+        map.set(h.word.toLowerCase(), h);
+      }
+    }
+    return map;
+  }, [highlights, page.id]);
+
+  const activeWordLower = activeLookupWord?.toLowerCase() ?? "";
 
   function renderClickableParagraph(text: string, keyPrefix: string) {
     const tokens = text.split(/(\s+)/);
@@ -80,16 +92,14 @@ export function ArticleView({
           if (/^\s+$/.test(token)) {
             return <span key={`${keyPrefix}-s${idx}`}>{token}</span>;
           }
-          const normalized = token
-            .toLowerCase()
-            .replace(/^[^a-z0-9]+|[^a-z0-9'-]+$/g, "");
-          const matched = pageHighlights.find(
-            (h) => h.word.toLowerCase() === normalized
-          );
+          const normalized = normalizeLookupToken(token);
+          const matched = normalized
+            ? highlightByWord.get(normalized)
+            : undefined;
           const isPressed =
-            Boolean(activeLookupWord) &&
+            Boolean(activeWordLower) &&
             Boolean(normalized) &&
-            activeLookupWord?.toLowerCase() === normalized;
+            activeWordLower === normalized;
 
           return (
             <span

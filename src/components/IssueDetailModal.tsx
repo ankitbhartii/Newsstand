@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { BookOpen, Check, Pencil, Plus, Trash2, X } from "lucide-react";
-import type { EditionSummary } from "@/lib/serverEditionStore";
+import type { EditionSummary } from "@/data/epaper";
+import { useModalBehavior } from "@/lib/useModalBehavior";
 
 interface IssueDetailModalProps {
   edition: EditionSummary | null;
@@ -16,9 +18,11 @@ interface IssueDetailModalProps {
   onDeleteEdition: (editionId: string) => void;
 }
 
+const INITIAL_ARCHIVE_LIMIT = 15;
+
 /**
  * Netflix-style "More Info" detail modal displaying cover preview, reading progress,
- * My List toggle, and an episode-style list of all archived dates for the publication.
+ * My List toggle, safe admin controls, and a paginated archive list per publication.
  */
 export function IssueDetailModal({
   edition,
@@ -32,6 +36,17 @@ export function IssueDetailModal({
   onEditEdition,
   onDeleteEdition,
 }: IssueDetailModalProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showAllDates, setShowAllDates] = useState(false);
+
+  useModalBehavior(Boolean(edition), onClose);
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const timer = setTimeout(() => setConfirmDelete(false), 3200);
+    return () => clearTimeout(timer);
+  }, [confirmDelete]);
+
   if (!edition) {
     return null;
   }
@@ -40,6 +55,9 @@ export function IssueDetailModal({
   const sortedIssues = [...allIssuesForPublication].sort((a, b) =>
     b.date.localeCompare(a.date)
   );
+  const visibleIssues = showAllDates
+    ? sortedIssues
+    : sortedIssues.slice(0, INITIAL_ARCHIVE_LIMIT);
 
   return (
     <div
@@ -49,9 +67,9 @@ export function IssueDetailModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+      className="animate-fade-in fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
     >
-      <div className="animate-craft-rise relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] shadow-[0_24px_64px_rgba(0,0,0,0.5)]">
+      <div className="animate-scale-up relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] shadow-[0_24px_64px_rgba(0,0,0,0.5)]">
         <button
           type="button"
           onClick={onClose}
@@ -69,6 +87,8 @@ export function IssueDetailModal({
                 <img
                   src={edition.coverThumbnailUrl}
                   alt={`${edition.publication} cover`}
+                  loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover object-top"
                 />
               ) : (
@@ -181,13 +201,22 @@ export function IssueDetailModal({
                   <button
                     type="button"
                     onClick={() => {
-                      onClose();
-                      onDeleteEdition(edition.id);
+                      if (confirmDelete) {
+                        setConfirmDelete(false);
+                        onClose();
+                        onDeleteEdition(edition.id);
+                      } else {
+                        setConfirmDelete(true);
+                      }
                     }}
-                    className="inline-flex h-11 items-center gap-2 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-4 text-[13px] font-medium text-[var(--negative)] hover:bg-[var(--bg-raised)]"
+                    className={`inline-flex h-11 items-center gap-2 rounded-[8px] border px-4 text-[13px] font-medium transition-[background-color,color,border-color] duration-150 ${
+                      confirmDelete
+                        ? "border-[var(--negative)] bg-[var(--negative)] text-white"
+                        : "border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
+                    }`}
                   >
                     <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                    <span>Delete</span>
+                    <span>{confirmDelete ? "Confirm delete" : "Delete"}</span>
                   </button>
                 </>
               )}
@@ -206,7 +235,7 @@ export function IssueDetailModal({
           </div>
 
           <div className="mt-4 divide-y divide-[var(--hairline)] rounded-[12px] border border-[var(--hairline)] bg-[var(--bg-page)]">
-            {sortedIssues.map((issue, idx) => {
+            {visibleIssues.map((issue, idx) => {
               const isCurrent = issue.id === edition.id;
               const prog = readingProgress[issue.id] ?? 0;
               return (
@@ -252,6 +281,16 @@ export function IssueDetailModal({
               );
             })}
           </div>
+
+          {!showAllDates && sortedIssues.length > INITIAL_ARCHIVE_LIMIT && (
+            <button
+              type="button"
+              onClick={() => setShowAllDates(true)}
+              className="mt-4 w-full rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] py-2.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+            >
+              Show all {sortedIssues.length} archived dates
+            </button>
+          )}
         </div>
       </div>
     </div>

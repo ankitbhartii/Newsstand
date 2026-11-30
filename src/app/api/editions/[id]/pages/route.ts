@@ -6,8 +6,8 @@ import {
   verifyAdminSessionToken,
 } from "@/lib/adminAuth";
 import {
-  decryptEnvelope,
   encryptWithSharedKey,
+  parseEncryptedOrPlainBody,
   type EncryptedEnvelope,
 } from "@/lib/apiCrypto";
 import { appendPagesToServerEdition } from "@/lib/serverEditionStore";
@@ -24,12 +24,17 @@ export async function POST(
       | { pages?: NewspaperPage[] };
 
     let pages: NewspaperPage[] | undefined;
-    if ("encrypted" in rawBody && rawBody.encrypted) {
-      const decrypted = decryptEnvelope<{ pages?: NewspaperPage[] }>(rawBody);
-      pages = decrypted.data.pages;
-      sharedKey = decrypted.sharedKey;
-    } else {
-      pages = (rawBody as { pages?: NewspaperPage[] }).pages;
+    try {
+      const parsed = parseEncryptedOrPlainBody<{ pages?: NewspaperPage[] }>(
+        rawBody
+      );
+      pages = parsed.data.pages;
+      sharedKey = parsed.sharedKey;
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid or expired encryption handshake" },
+        { status: 400 }
+      );
     }
 
     const cookieStore = await cookies();

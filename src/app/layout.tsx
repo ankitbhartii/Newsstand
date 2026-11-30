@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
-import { DEFAULT_PUBLICATION_NAME } from "@/data/epaper";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: `${DEFAULT_PUBLICATION_NAME} — ePaper Reader`,
+  title: "Newsstand — Digital Newspaper & Magazine Archive",
   description:
-    "Interactive digital newspaper reader supporting multi-edition navigation, section tabs, zoom and pan, article view, and local PDF uploads",
+    "Interactive digital newspaper and magazine reader supporting multi-edition archives, section mapping, high-res zoom, article view, dictionary lookup, highlights, and PDF uploads",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

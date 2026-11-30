@@ -1,52 +1,36 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { del, list, put } from "@vercel/blob";
-import type {
-  NewspaperEdition,
-  NewspaperPage,
-  PublicationCategory,
+import {
+  buildEditionSummary,
+  type EditionMetadataPatch,
+  type EditionSummary,
+  type NewspaperEdition,
+  type NewspaperPage,
 } from "@/data/epaper";
+
+export type { EditionMetadataPatch, EditionSummary };
 
 const DATA_ROOT =
   process.env.VERCEL === "1"
     ? path.join("/tmp", "epaper-data")
     : path.join(process.cwd(), "data");
 const EDITIONS_DIR = path.join(DATA_ROOT, "editions");
+const SUMMARIES_DIR = path.join(DATA_ROOT, "summaries");
 const ASSETS_DIR = path.join(DATA_ROOT, "assets");
 
 const useVercelBlob = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
-
-export interface EditionSummary {
-  id: string;
-  publication: string;
-  category: PublicationCategory;
-  name: string;
-  city: string;
-  date: string;
-  isUploaded?: boolean;
-  pageCount: number;
-  coverThumbnailUrl?: string;
-  coverHeadline?: string;
-  coverSummary?: string;
-  searchText: string;
-}
-
-export interface EditionMetadataPatch {
-  publication?: string;
-  category?: PublicationCategory;
-  name?: string;
-  city?: string;
-  date?: string;
-  sectionRules?: Array<{ from: number; to: number; section: string }>;
-}
 
 function sanitizeId(rawId: string): string {
   return rawId.replace(/[^a-zA-Z0-9_-]/g, "");
 }
 
 async function ensureDirs(): Promise<void> {
-  await fs.mkdir(EDITIONS_DIR, { recursive: true });
-  await fs.mkdir(ASSETS_DIR, { recursive: true });
+  await Promise.all([
+    fs.mkdir(EDITIONS_DIR, { recursive: true }),
+    fs.mkdir(SUMMARIES_DIR, { recursive: true }),
+    fs.mkdir(ASSETS_DIR, { recursive: true }),
+  ]);
 }
 
 function decodeDataUrl(dataUrl: string): {
@@ -63,32 +47,6 @@ function decodeDataUrl(dataUrl: string): {
     ext,
     mime: `image/${subtype}`,
     buffer: Buffer.from(match[2], "base64"),
-  };
-}
-
-function buildSummary(ed: NewspaperEdition): EditionSummary {
-  const cover = ed.pages[0];
-  const searchParts: string[] = [];
-  for (const p of ed.pages) {
-    if (p.extractedText) searchParts.push(p.extractedText.slice(0, 600));
-    for (const a of p.articles ?? []) {
-      searchParts.push(a.headline, a.summary);
-    }
-  }
-
-  return {
-    id: ed.id,
-    publication: ed.publication,
-    category: ed.category,
-    name: ed.name,
-    city: ed.city,
-    date: ed.date,
-    isUploaded: true,
-    pageCount: ed.pages.length,
-    coverThumbnailUrl: cover?.thumbnailUrl || cover?.imageUrl,
-    coverHeadline: cover?.articles?.[0]?.headline,
-    coverSummary: cover?.articles?.[0]?.summary,
-    searchText: searchParts.join(" ").slice(0, 4000),
   };
 }
 
@@ -177,23 +135,43 @@ async function storePageAssets(
   );
 }
 
+/**
+ * Persists the full edition JSON alongside a ~1KB companion summary index
+ * so Newsstand home loads never download multi-megabyte textBox payloads.
+ */
 async function saveEditionJson(edition: NewspaperEdition): Promise<void> {
   const safeId = sanitizeId(edition.id);
+  const summary = buildEditionSummary(edition, true);
+
   if (useVercelBlob) {
-    await put(`editions/${safeId}.json`, JSON.stringify(edition), {
-      access: "public",
-      allowOverwrite: true,
-      contentType: "application/json",
-    });
+    await Promise.all([
+      put(`editions/${safeId}.json`, JSON.stringify(edition), {
+        access: "public",
+        allowOverwrite: true,
+        contentType: "application/json",
+      }),
+      put(`summaries/${safeId}.json`, JSON.stringify(summary), {
+        access: "public",
+        allowOverwrite: true,
+        contentType: "application/json",
+      }),
+    ]);
     return;
   }
 
   await ensureDirs();
-  await fs.writeFile(
-    path.join(EDITIONS_DIR, `${safeId}.json`),
-    JSON.stringify(edition),
-    "utf8"
-  );
+  await Promise.all([
+    fs.writeFile(
+      path.join(EDITIONS_DIR, `${safeId}.json`),
+      JSON.stringify(edition),
+      "utf8"
+    ),
+    fs.writeFile(
+      path.join(SUMMARIES_DIR, `${safeId}.json`),
+      JSON.stringify(summary),
+      "utf8"
+    ),
+  ]);
 }
 
 /** Reads a single full edition from Vercel Blob or local disk by ID. */
@@ -229,24 +207,66 @@ export async function getServerEdition(
   }
 }
 
-/** Reads lightweight summaries of all stored editions. */
+/**
+ * Reads lightweight summaries of all stored editions from the compact summary
+ * index, transparently backfilling any legacy editions that predate summaries/.
+ */
 export async function listServerEditionSummaries(): Promise<EditionSummary[]> {
   if (useVercelBlob) {
     try {
-      const { blobs } = await list({ prefix: "editions/" });
-      const jsonBlobs = blobs.filter((b) => b.pathname.endsWith(".json"));
-      const summaries = await Promise.all(
-        jsonBlobs.map(async (b): Promise<EditionSummary | null> => {
-          try {
-            const res = await fetch(b.url, { cache: "no-store" });
-            if (!res.ok) return null;
-            const ed = (await res.json()) as NewspaperEdition;
-            return buildSummary(ed);
-          } catch {
-            return null;
-          }
-        })
-      );
+      const [summaryList, editionList] = await Promise.all([
+        list({ prefix: "summaries/" }),
+        list({ prefix: "editions/" }),
+      ]);
+
+      const summaryMap = new Map<string, string>();
+      for (const b of summaryList.blobs) {
+        if (b.pathname.endsWith(".json")) {
+          const id = b.pathname
+            .replace(/^summaries\//, "")
+            .replace(/\.json$/, "");
+          summaryMap.set(id, b.url);
+        }
+      }
+
+      const fetchSummaryJobs: Array<Promise<EditionSummary | null>> = [];
+
+      for (const [, url] of summaryMap) {
+        fetchSummaryJobs.push(
+          fetch(url, { cache: "no-store" })
+            .then(async (res) =>
+              res.ok ? ((await res.json()) as EditionSummary) : null
+            )
+            .catch(() => null)
+        );
+      }
+
+      // Backfill legacy editions that don't yet have a companion summary blob.
+      for (const b of editionList.blobs) {
+        if (!b.pathname.endsWith(".json")) continue;
+        const id = b.pathname
+          .replace(/^editions\//, "")
+          .replace(/\.json$/, "");
+        if (summaryMap.has(id)) continue;
+
+        fetchSummaryJobs.push(
+          fetch(b.url, { cache: "no-store" })
+            .then(async (res) => {
+              if (!res.ok) return null;
+              const ed = (await res.json()) as NewspaperEdition;
+              const summary = buildEditionSummary(ed, true);
+              await put(`summaries/${id}.json`, JSON.stringify(summary), {
+                access: "public",
+                allowOverwrite: true,
+                contentType: "application/json",
+              }).catch(() => null);
+              return summary;
+            })
+            .catch(() => null)
+        );
+      }
+
+      const summaries = await Promise.all(fetchSummaryJobs);
       return summaries
         .filter((item): item is EditionSummary => item !== null)
         .sort((a, b) => b.date.localeCompare(a.date));
@@ -257,24 +277,45 @@ export async function listServerEditionSummaries(): Promise<EditionSummary[]> {
 
   try {
     await ensureDirs();
-    const files = await fs.readdir(EDITIONS_DIR);
-    const jsonFiles = files.filter((f) => f.endsWith(".json"));
+    const [summaryFiles, editionFiles] = await Promise.all([
+      fs.readdir(SUMMARIES_DIR),
+      fs.readdir(EDITIONS_DIR),
+    ]);
 
-    const summaries = await Promise.all(
-      jsonFiles.map(async (file): Promise<EditionSummary | null> => {
-        try {
-          const content = await fs.readFile(
-            path.join(EDITIONS_DIR, file),
-            "utf8"
-          );
-          const ed = JSON.parse(content) as NewspaperEdition;
-          return buildSummary(ed);
-        } catch {
-          return null;
-        }
-      })
-    );
+    const summarySet = new Set(summaryFiles.filter((f) => f.endsWith(".json")));
+    const readJobs: Array<Promise<EditionSummary | null>> = [];
 
+    for (const file of summarySet) {
+      readJobs.push(
+        fs
+          .readFile(path.join(SUMMARIES_DIR, file), "utf8")
+          .then((txt) => JSON.parse(txt) as EditionSummary)
+          .catch(() => null)
+      );
+    }
+
+    for (const file of editionFiles) {
+      if (!file.endsWith(".json") || summarySet.has(file)) continue;
+      readJobs.push(
+        fs
+          .readFile(path.join(EDITIONS_DIR, file), "utf8")
+          .then(async (txt) => {
+            const ed = JSON.parse(txt) as NewspaperEdition;
+            const summary = buildEditionSummary(ed, true);
+            await fs
+              .writeFile(
+                path.join(SUMMARIES_DIR, file),
+                JSON.stringify(summary),
+                "utf8"
+              )
+              .catch(() => null);
+            return summary;
+          })
+          .catch(() => null)
+      );
+    }
+
+    const summaries = await Promise.all(readJobs);
     return summaries
       .filter((item): item is EditionSummary => item !== null)
       .sort((a, b) => b.date.localeCompare(a.date));
@@ -304,7 +345,10 @@ export async function writeServerEdition(
   return stored;
 }
 
-/** Appends a chunk of pages to an existing edition (for Vercel 4.5MB limit). */
+/**
+ * Appends a chunk of pages to an existing edition, deduplicating by pageNumber
+ * so retried chunks never create duplicate pages.
+ */
 export async function appendPagesToServerEdition(
   id: string,
   newPages: NewspaperPage[]
@@ -313,7 +357,15 @@ export async function appendPagesToServerEdition(
   if (!existing) return null;
 
   const normalizedChunk = await storePageAssets(existing.id, newPages);
-  const mergedPages = [...existing.pages, ...normalizedChunk].sort(
+  const byPageNumber = new Map<number, NewspaperPage>();
+  for (const p of existing.pages) {
+    byPageNumber.set(p.pageNumber, p);
+  }
+  for (const p of normalizedChunk) {
+    byPageNumber.set(p.pageNumber, p);
+  }
+
+  const mergedPages = Array.from(byPageNumber.values()).sort(
     (a, b) => a.pageNumber - b.pageNumber
   );
 
@@ -360,20 +412,23 @@ export async function updateServerEditionMetadata(
   return updated;
 }
 
-/** Deletes a specific uploaded edition and its binary assets. */
+/** Deletes a specific uploaded edition, its summary index, and binary assets. */
 export async function removeServerEdition(id: string): Promise<boolean> {
   const safeId = sanitizeId(id);
   if (!safeId) return false;
 
   if (useVercelBlob) {
     try {
-      const [editionBlobs, assetBlobs] = await Promise.all([
+      const [editionBlobs, summaryBlobs, assetBlobs] = await Promise.all([
         list({ prefix: `editions/${safeId}.json` }),
+        list({ prefix: `summaries/${safeId}.json` }),
         list({ prefix: `assets/${safeId}/` }),
       ]);
-      const urls = [...editionBlobs.blobs, ...assetBlobs.blobs].map(
-        (b) => b.url
-      );
+      const urls = [
+        ...editionBlobs.blobs,
+        ...summaryBlobs.blobs,
+        ...assetBlobs.blobs,
+      ].map((b) => b.url);
       if (urls.length === 0) return false;
       await del(urls);
       return true;
@@ -384,6 +439,7 @@ export async function removeServerEdition(id: string): Promise<boolean> {
 
   try {
     await fs.unlink(path.join(EDITIONS_DIR, `${safeId}.json`));
+    await fs.unlink(path.join(SUMMARIES_DIR, `${safeId}.json`)).catch(() => null);
     await fs.rm(path.join(ASSETS_DIR, safeId), {
       recursive: true,
       force: true,

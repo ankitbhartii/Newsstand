@@ -95,11 +95,58 @@ body {
   animation: craft-rise 360ms var(--ease-craft) both;
 }
 
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes scale-up {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 200ms ease-out both;
+}
+
+.animate-scale-up {
+  animation: scale-up 300ms var(--ease-craft) both;
+}
+
+/* Smooth thumbnail rail slide-in */
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-in {
+  animation: slide-in-left 250ms var(--ease-craft) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .animate-craft-rise {
+  .animate-craft-rise,
+  .animate-fade-in,
+  .animate-scale-up,
+  .animate-slide-in {
     animation: none;
   }
 }

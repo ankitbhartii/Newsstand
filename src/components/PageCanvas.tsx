@@ -41,8 +41,9 @@ interface ClipRect {
 }
 
 /**
- * Zoomable, pannable reading viewport with single/spread views, region clipping,
- * and mobile swipe + pinch-to-zoom touch gestures.
+ * Zoomable, pannable reading viewport with single/spread views, zoom-aware
+ * region clipping (with CORS fallback), Ctrl+Wheel / double-click zoom, and
+ * mobile swipe + pinch-to-zoom touch gestures.
  */
 export function PageCanvas({
   pages,
@@ -67,6 +68,7 @@ export function PageCanvas({
   onClipComplete,
 }: PageCanvasProps) {
   const [dragging, setDragging] = useState(false);
+  const [isPinching, setIsPinching] = useState(false);
   const [clipRect, setClipRect] = useState<ClipRect | null>(null);
   const [clipToast, setClipToast] = useState<string | null>(null);
 
@@ -82,13 +84,39 @@ export function PageCanvas({
       ? pages[currentPageIndex + 1]
       : null;
 
+  /**
+   * Maps pointer coordinates into unscaled layout pixels of `primaryWrapperRef`
+   * so clip selection stays pixel-accurate at any zoom level.
+   */
+  function getUnscaledPointerPoint(event: React.PointerEvent<HTMLDivElement>) {
+    const el = primaryWrapperRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    const visualScaleX = rect.width / Math.max(1, el.offsetWidth);
+    const visualScaleY = rect.height / Math.max(1, el.offsetHeight);
+    const x = Math.max(
+      0,
+      Math.min(el.offsetWidth, (event.clientX - rect.left) / visualScaleX)
+    );
+    const y = Math.max(
+      0,
+      Math.min(el.offsetHeight, (event.clientY - rect.top) / visualScaleY)
+    );
+    return { x, y };
+  }
+
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (clipMode && primaryWrapperRef.current) {
-      const rect = primaryWrapperRef.current.getBoundingClientRect();
-      const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
-      const y = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
-      setClipRect({ startX: x, startY: y, endX: x, endY: y });
-      event.currentTarget.setPointerCapture(event.pointerId);
+    if (clipMode) {
+      const point = getUnscaledPointerPoint(event);
+      if (point) {
+        setClipRect({
+          startX: point.x,
+          startY: point.y,
+          endX: point.x,
+          endY: point.y,
+        });
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
       return;
     }
 
@@ -103,11 +131,13 @@ export function PageCanvas({
   }
 
   function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    if (clipMode && clipRect && primaryWrapperRef.current) {
-      const rect = primaryWrapperRef.current.getBoundingClientRect();
-      const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
-      const y = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
-      setClipRect((prev) => (prev ? { ...prev, endX: x, endY: y } : null));
+    if (clipMode && clipRect) {
+      const point = getUnscaledPointerPoint(event);
+      if (point) {
+        setClipRect((prev) =>
+          prev ? { ...prev, endX: point.x, endY: point.y } : null
+        );
+      }
       return;
     }
 
@@ -118,9 +148,15 @@ export function PageCanvas({
     });
   }
 
-  function exportClippedRegion(rect: ClipRect) {
-    if (!primaryWrapperRef.current || !primaryPage) return;
-    const box = primaryWrapperRef.current.getBoundingClientRect();
+  function notifyClipToast(message: string) {
+    setClipToast(message);
+    setTimeout(() => setClipToast(null), 2200);
+  }
+
+  async function exportClippedRegion(rect: ClipRect) {
+    const el = primaryWrapperRef.current;
+    if (!el || !primaryPage) return;
+
     const left = Math.min(rect.startX, rect.endX);
     const top = Math.min(rect.startY, rect.endY);
     const width = Math.abs(rect.endX - rect.startX);
@@ -128,45 +164,81 @@ export function PageCanvas({
 
     if (width < 20 || height < 20) return;
 
-    const img = primaryWrapperRef.current.querySelector("img");
-    if (img && img.complete && img.naturalWidth > 0) {
-      const scaleX = img.naturalWidth / box.width;
-      const scaleY = img.naturalHeight / box.height;
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(width * scaleX);
-      canvas.height = Math.round(height * scaleY);
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(
-          img,
-          left * scaleX,
-          top * scaleY,
-          width * scaleX,
-          height * scaleY,
-          0,
-          0,
-          canvas.width,
-          canvas.height
-        );
-        const url = canvas.toDataURL("image/png");
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `${publicationName
-          .toLowerCase()
-          .replace(/\s+/g, "-")}-p${primaryPage.pageNumber}-clip.png`;
-        link.click();
-        setClipToast("Clipping downloaded");
-        setTimeout(() => setClipToast(null), 2000);
-      }
-    } else {
-      setClipToast("Clipping works on uploaded PDF/image pages");
-      setTimeout(() => setClipToast(null), 2200);
+    const img = el.querySelector("img");
+    if (!img || !img.complete || img.naturalWidth === 0) {
+      notifyClipToast("Clipping works on uploaded PDF/image pages");
+      return;
     }
+
+    const scaleX = img.naturalWidth / Math.max(1, el.offsetWidth);
+    const scaleY = img.naturalHeight / Math.max(1, el.offsetHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scaleX));
+    canvas.height = Math.max(1, Math.round(height * scaleY));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const cropX = left * scaleX;
+    const cropY = top * scaleY;
+    const cropW = width * scaleX;
+    const cropH = height * scaleY;
+
+    let dataUrl = "";
+    try {
+      ctx.drawImage(
+        img,
+        cropX,
+        cropY,
+        cropW,
+        cropH,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+      dataUrl = canvas.toDataURL("image/png");
+    } catch {
+      // Fallback via CORS blob fetch if cross-origin canvas export is tainted.
+      try {
+        const res = await fetch(img.src, { mode: "cors" });
+        const blob = await res.blob();
+        const bitmap = await createImageBitmap(blob);
+        try {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(
+            bitmap,
+            cropX,
+            cropY,
+            cropW,
+            cropH,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          );
+          dataUrl = canvas.toDataURL("image/png");
+        } finally {
+          bitmap.close();
+        }
+      } catch {
+        notifyClipToast("Could not export clipping from cross-origin image");
+        return;
+      }
+    }
+
+    if (!dataUrl) return;
+    const link = document.createElement("a");
+    link.href = dataUrl;
+    link.download = `${publicationName
+      .toLowerCase()
+      .replace(/\s+/g, "-")}-p${primaryPage.pageNumber}-clip.png`;
+    link.click();
+    notifyClipToast("Clipping downloaded");
   }
 
   function handlePointerUp() {
     if (clipMode && clipRect) {
-      exportClippedRegion(clipRect);
+      void exportClippedRegion(clipRect);
       setClipRect(null);
       onClipComplete();
       return;
@@ -175,14 +247,33 @@ export function PageCanvas({
     dragOrigin.current = null;
   }
 
+  function handleWheel(event: React.WheelEvent<HTMLDivElement>) {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const delta = event.deltaY < 0 ? 15 : -15;
+    onZoomChange(Math.max(75, Math.min(225, zoom + delta)));
+  }
+
+  function handleDoubleClick(event: React.MouseEvent<HTMLDivElement>) {
+    if (clipMode) return;
+    if ((event.target as HTMLElement).closest("button, [role='button']")) return;
+    if (zoom > 105) {
+      onZoomChange(100);
+      onPanChange({ x: 0, y: 0 });
+    } else {
+      onZoomChange(150);
+    }
+  }
+
   function handleTouchStart(event: React.TouchEvent<HTMLDivElement>) {
     if (event.touches.length === 2) {
       const dx = event.touches[0].clientX - event.touches[1].clientX;
       const dy = event.touches[0].clientY - event.touches[1].clientY;
       pinchStartDistance.current = Math.hypot(dx, dy);
       pinchStartZoom.current = zoom;
+      setIsPinching(true);
       touchSwipeStart.current = null;
-    } else if (event.touches.length === 1 && zoom === 100 && !clipMode) {
+    } else if (event.touches.length === 1 && zoom <= 100 && !clipMode) {
       touchSwipeStart.current = {
         x: event.touches[0].clientX,
         y: event.touches[0].clientY,
@@ -206,10 +297,16 @@ export function PageCanvas({
 
   function handleTouchEnd(event: React.TouchEvent<HTMLDivElement>) {
     pinchStartDistance.current = null;
+    setIsPinching(false);
     if (touchSwipeStart.current && event.changedTouches.length === 1) {
       const dx = event.changedTouches[0].clientX - touchSwipeStart.current.x;
       const dy = event.changedTouches[0].clientY - touchSwipeStart.current.y;
-      if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      const selection = window.getSelection()?.toString().trim();
+      if (
+        !selection &&
+        Math.abs(dx) > 64 &&
+        Math.abs(dx) > Math.abs(dy) * 1.5
+      ) {
         if (dx < 0) {
           onNextPage();
         } else {
@@ -240,9 +337,12 @@ export function PageCanvas({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onWheel={handleWheel}
+      onDoubleClick={handleDoubleClick}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      style={{ touchAction: clipMode || zoom > 100 ? "none" : "pan-y" }}
       className={`relative flex-1 overflow-auto bg-[var(--bg-raised)] p-4 sm:p-8 ${
         clipMode
           ? "cursor-crosshair select-none"
@@ -262,7 +362,8 @@ export function PageCanvas({
       {clipToast && (
         <div
           role="status"
-          className="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-2 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-card)]"
+          aria-live="polite"
+          className="animate-craft-rise pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-2 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-card)]"
         >
           {clipToast}
         </div>
@@ -273,8 +374,7 @@ export function PageCanvas({
         onClick={onPrevPage}
         disabled={currentPageIndex === 0}
         aria-label="Previous page"
-        className="fixed left-4 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
-        style={{ left: "auto" }}
+        className="fixed left-6 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)]/90 text-[var(--text-secondary)] shadow-[var(--shadow-card)] backdrop-blur-sm transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
       >
         <ChevronLeft size={18} strokeWidth={1.5} aria-hidden="true" />
       </button>
@@ -282,10 +382,14 @@ export function PageCanvas({
       <div className="mx-auto flex min-h-full w-fit items-start justify-center pb-8">
         <div
           style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
             transformOrigin: "top center",
           }}
-          className="flex items-start gap-6 transition-transform duration-150 [transition-timing-function:var(--ease-craft)]"
+          className={`flex items-start gap-6 will-change-transform ${
+            dragging || isPinching
+              ? ""
+              : "transition-transform duration-150 [transition-timing-function:var(--ease-craft)]"
+          }`}
         >
           <div ref={primaryWrapperRef} className="relative">
             <BroadsheetPage
@@ -333,7 +437,7 @@ export function PageCanvas({
         onClick={onNextPage}
         disabled={currentPageIndex >= pages.length - 1}
         aria-label="Next page"
-        className="fixed right-6 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+        className="fixed right-6 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)]/90 text-[var(--text-secondary)] shadow-[var(--shadow-card)] backdrop-blur-sm transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
       >
         <ChevronRight size={18} strokeWidth={1.5} aria-hidden="true" />
       </button>

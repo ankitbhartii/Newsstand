@@ -11,8 +11,14 @@ export async function GET() {
   const username = verifyAdminSessionToken(token);
 
   if (!username) {
-    return NextResponse.json({ authenticated: false });
+    return NextResponse.json(
+      { authenticated: false },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   }
 
-  return NextResponse.json({ authenticated: true, username });
+  return NextResponse.json(
+    { authenticated: true, username },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

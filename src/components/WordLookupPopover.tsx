@@ -42,6 +42,11 @@ interface LookupState {
   error: string | null;
 }
 
+const dictionaryCache = new Map<
+  string,
+  { result: DictionaryResult | null; error: string | null }
+>();
+
 interface WordLookupPopoverProps {
   target: WordSelectionTarget;
   existingHighlight: ReaderHighlight | undefined;
@@ -100,11 +105,24 @@ export function WordLookupPopover({
       return;
     }
 
+    const cacheKey = cleanWord.toLowerCase();
+    const cached = dictionaryCache.get(cacheKey);
+    if (cached) {
+      queueMicrotask(() => {
+        setLookupState({
+          resolvedWord: cleanWord,
+          result: cached.result,
+          error: cached.error,
+        });
+      });
+      return;
+    }
+
     const controller = new AbortController();
 
     fetch(
       `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(
-        cleanWord.toLowerCase()
+        cacheKey
       )}`,
       { signal: controller.signal }
     )
@@ -115,11 +133,9 @@ export function WordLookupPopover({
       .then((data) => {
         const entry = Array.isArray(data) ? data[0] : null;
         if (!entry) {
-          setLookupState({
-            resolvedWord: cleanWord,
-            result: null,
-            error: "No dictionary entry found",
-          });
+          const miss = { result: null, error: "No dictionary entry found" };
+          dictionaryCache.set(cacheKey, miss);
+          setLookupState({ resolvedWord: cleanWord, ...miss });
           return;
         }
 
@@ -142,8 +158,7 @@ export function WordLookupPopover({
           }
         }
 
-        setLookupState({
-          resolvedWord: cleanWord,
+        const hit = {
           result: {
             phonetic:
               entry.phonetic ||
@@ -151,7 +166,9 @@ export function WordLookupPopover({
             meanings,
           },
           error: null,
-        });
+        };
+        dictionaryCache.set(cacheKey, hit);
+        setLookupState({ resolvedWord: cleanWord, ...hit });
       })
       .catch((err) => {
         if (err.name === "AbortError") return;
@@ -171,8 +188,12 @@ export function WordLookupPopover({
       ? Math.max(16, Math.min(window.innerWidth - cardWidth - 16, target.x - 180))
       : 16;
   const placeAbove =
-    typeof window !== "undefined" && target.y > window.innerHeight * 0.58;
-  const topPos = placeAbove ? Math.max(68, target.y - 380) : target.y + 16;
+    typeof window !== "undefined" && target.y > window.innerHeight * 0.55;
+  const maxTop =
+    typeof window !== "undefined" ? Math.max(68, window.innerHeight - 380) : 68;
+  const topPos = placeAbove
+    ? Math.max(68, target.y - 380)
+    : Math.min(maxTop, target.y + 16);
 
   function handleSpeak() {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -197,7 +218,7 @@ export function WordLookupPopover({
       role="dialog"
       aria-label={`Lookup for ${target.word}`}
       style={{ left: `${clampedLeft}px`, top: `${topPos}px` }}
-      className="fixed z-50 w-[400px] max-w-[calc(100vw-32px)] rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-4 shadow-[0_8px_24px_rgba(31,27,22,0.18)]"
+      className="animate-craft-rise fixed z-50 w-[400px] max-w-[calc(100vw-32px)] rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-4 shadow-[0_8px_24px_rgba(31,27,22,0.18)]"
     >
       <div className="flex items-start justify-between gap-2 border-b border-[var(--hairline)] pb-3">
         <div className="min-w-0">

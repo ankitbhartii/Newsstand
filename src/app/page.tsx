@@ -1,6 +1,11 @@
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { EpaperReader } from "@/components/EpaperReader";
 
-/** Root ePaper reader entry point. */
+/** Root ePaper reader entry point wrapped in an error boundary. */
 export default function Home() {
-  return <EpaperReader />;
+  return (
+    <ErrorBoundary>
+      <EpaperReader />
+    </ErrorBoundary>
+  );
 }

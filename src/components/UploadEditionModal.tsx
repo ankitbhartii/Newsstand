@@ -10,6 +10,7 @@ import {
   type PublicationCategory,
 } from "@/data/epaper";
 import { loadImagePages, loadPdfPages } from "@/lib/pdfLoader";
+import { useModalBehavior } from "@/lib/useModalBehavior";
 
 interface SectionRangeRule {
   id: string;
@@ -44,6 +45,14 @@ const MAGAZINE_DEFAULT_RULES: SectionRangeRule[] = [
   { id: "mag-3", from: 7, to: 12, section: "Essays & Culture" },
 ];
 
+function getTodayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 /** Admin modal for publishing a Newspaper or Magazine issue with custom names and section mapping. */
 export function UploadEditionModal({
   open,
@@ -58,15 +67,18 @@ export function UploadEditionModal({
   const [category, setCategory] =
     useState<PublicationCategory>("National Dailies");
   const [editionName, setEditionName] = useState("Morning Edition");
-  const [issueDate, setIssueDate] = useState("2026-12-01");
+  const [issueDate, setIssueDate] = useState(getTodayIsoLocal);
   const [sectionLabel, setSectionLabel] = useState("Front Page");
   const [sectionRules, setSectionRules] = useState<SectionRangeRule[]>(
     NEWSPAPER_DEFAULT_RULES
   );
   const [files, setFiles] = useState<File[]>([]);
+  const [draggingOver, setDraggingOver] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useModalBehavior(open, onClose, loading);
 
   if (!open) {
     return null;
@@ -136,7 +148,12 @@ export function UploadEditionModal({
         ? await loadPdfPages(firstFile, sectionLabel.trim(), (current, total) =>
             setProgress(`Rendering page ${current} of ${total}`)
           )
-        : await loadImagePages(files, sectionLabel.trim());
+        : await loadImagePages(
+            files,
+            sectionLabel.trim(),
+            (current, total) =>
+              setProgress(`Optimizing image ${current} of ${total}`)
+          );
 
       if (rawPages.length === 0) {
         setError("No readable pages were found in the selected file");
@@ -173,8 +190,12 @@ export function UploadEditionModal({
       setProgress(null);
       setLoading(false);
       onClose();
-    } catch {
-      setError("Could not read the selected PDF or image files");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Could not read or upload the selected PDF or image files"
+      );
       setProgress(null);
       setLoading(false);
     }
@@ -188,9 +209,9 @@ export function UploadEditionModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !loading) onClose();
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      className="animate-fade-in fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
     >
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-[16px] border border-[var(--hairline)] bg-[var(--bg-card)] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
+      <div className="animate-scale-up max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.4)]">
         <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-4">
           <h2
             id="upload-modal-title"
@@ -484,7 +505,25 @@ export function UploadEditionModal({
           <div>
             <label
               htmlFor="upload-file-input"
-              className="flex cursor-pointer flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--hairline-strong)] bg-[var(--bg-page)] px-4 py-6 text-center transition-[border-color,background-color] duration-150 hover:border-[var(--accent)] hover:bg-[var(--bg-raised)]"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDraggingOver(true);
+              }}
+              onDragLeave={() => setDraggingOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDraggingOver(false);
+                const dropped = Array.from(e.dataTransfer.files);
+                if (dropped.length > 0) {
+                  setFiles(dropped);
+                  setError(null);
+                }
+              }}
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-[12px] border border-dashed px-4 py-6 text-center transition-[border-color,background-color] duration-150 ${
+                draggingOver
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                  : "border-[var(--hairline-strong)] bg-[var(--bg-page)] hover:border-[var(--accent)] hover:bg-[var(--bg-raised)]"
+              }`}
             >
               <FileUp
                 size={20}
@@ -493,7 +532,7 @@ export function UploadEditionModal({
                 className="text-[var(--text-muted)]"
               />
               <span className="mt-2 text-[14px] font-medium text-[var(--text-primary)]">
-                Choose PDF or page images
+                Drop or choose PDF or page images
               </span>
               <span className="mt-1 text-[12px] text-[var(--text-muted)]">
                 Images are stored as separate assets on the server

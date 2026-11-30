@@ -4,12 +4,11 @@ import { FormEvent, useState } from "react";
 import { Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   PUBLICATION_CATEGORIES,
+  type EditionMetadataPatch,
+  type EditionSummary,
   type PublicationCategory,
 } from "@/data/epaper";
-import type {
-  EditionMetadataPatch,
-  EditionSummary,
-} from "@/lib/serverEditionStore";
+import { useModalBehavior } from "@/lib/useModalBehavior";
 
 interface SectionRule {
   id: string;
@@ -43,6 +42,8 @@ export function EditEditionModal({
   ]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useModalBehavior(Boolean(edition), onClose, saving);
 
   if (!edition) {
     return null;
@@ -85,9 +86,9 @@ export function EditEditionModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      className="animate-fade-in fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[16px] border border-[var(--hairline)] bg-[var(--bg-card)] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
+      <div className="animate-scale-up max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.4)]">
         <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-4">
           <div className="flex items-center gap-2">
             <Pencil

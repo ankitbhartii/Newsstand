@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import {
   ArrowLeft,
   Bookmark,
@@ -48,6 +49,7 @@ interface ReaderToolbarProps {
   onChangeDate: (date: string) => void;
   onPrevPage: () => void;
   onNextPage: () => void;
+  onSelectPage: (pageIndex: number) => void;
   onSelectSection: (section: string) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -65,7 +67,7 @@ interface ReaderToolbarProps {
   onBackToHome: () => void;
 }
 
-/** Two-tier ePaper reader header: primary controls bar (56px) and section tabs (40px). */
+/** Two-tier ePaper reader header: primary controls bar and scrollable section tabs. */
 export function ReaderToolbar({
   editions,
   activeEdition,
@@ -89,6 +91,7 @@ export function ReaderToolbar({
   onChangeDate,
   onPrevPage,
   onNextPage,
+  onSelectPage,
   onSelectSection,
   onZoomIn,
   onZoomOut,
@@ -105,9 +108,15 @@ export function ReaderToolbar({
   onToggleFullscreen,
   onBackToHome,
 }: ReaderToolbarProps) {
-  const pageDisplay = `${String(currentPageIndex + 1).padStart(2, "0")} / ${String(
-    totalPages
-  ).padStart(2, "0")}`;
+  const activeSectionRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    activeSectionRef.current?.scrollIntoView({
+      inline: "nearest",
+      block: "nearest",
+      behavior: "smooth",
+    });
+  }, [activeSection]);
 
   return (
     <header className="shrink-0 border-b border-[var(--hairline)] bg-[var(--bg-card)]">
@@ -152,7 +161,7 @@ export function ReaderToolbar({
             id="edition-select"
             value={activeEdition.id}
             onChange={(e) => onSelectEdition(e.target.value)}
-            className="h-9 max-w-[220px] rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-3 text-[13px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            className="h-9 max-w-[180px] rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:max-w-[220px] sm:px-3"
           >
             {editions.map((edition) => (
               <option key={edition.id} value={edition.id}>
@@ -192,9 +201,24 @@ export function ReaderToolbar({
             >
               <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
-            <span className="px-2 font-mono text-[12px] tabular-nums text-[var(--text-primary)]">
-              {pageDisplay}
-            </span>
+
+            <label className="sr-only" htmlFor="reader-page-jump">
+              Jump to page
+            </label>
+            <select
+              id="reader-page-jump"
+              value={currentPageIndex}
+              onChange={(e) => onSelectPage(Number(e.target.value))}
+              className="h-7 cursor-pointer bg-transparent px-1.5 text-center font-mono text-[12px] tabular-nums text-[var(--text-primary)] focus:outline-none"
+            >
+              {Array.from({ length: totalPages }, (_, i) => (
+                <option key={i} value={i}>
+                  {String(i + 1).padStart(2, "0")} /{" "}
+                  {String(totalPages).padStart(2, "0")}
+                </option>
+              ))}
+            </select>
+
             <button
               type="button"
               onClick={onNextPage}
@@ -206,7 +230,7 @@ export function ReaderToolbar({
             </button>
           </div>
 
-          <div className="hidden items-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] p-1 lg:flex">
+          <div className="hidden items-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] p-1 md:flex">
             <button
               type="button"
               onClick={onZoomOut}
@@ -232,7 +256,7 @@ export function ReaderToolbar({
               type="button"
               onClick={onResetView}
               aria-label="Reset zoom and pan"
-              title="Reset zoom and pan"
+              title="Reset zoom and pan (0)"
               className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
             >
               <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
@@ -363,7 +387,7 @@ export function ReaderToolbar({
               className="inline-flex h-9 items-center gap-2 rounded-[8px] bg-[var(--accent)] px-3 text-[13px] font-medium text-[var(--accent-text)] transition-[background-color,transform] duration-150 [transition-timing-function:var(--ease-craft)] hover:bg-[var(--accent-hover)] active:scale-[0.98]"
             >
               <Upload size={15} strokeWidth={1.5} aria-hidden="true" />
-              <span>Upload ePaper</span>
+              <span className="hidden sm:inline">Upload ePaper</span>
             </button>
           )}
 
@@ -395,13 +419,14 @@ export function ReaderToolbar({
 
       <nav
         aria-label="Newspaper sections"
-        className="flex h-10 items-center gap-1 overflow-x-auto border-t border-[var(--hairline)] bg-[var(--bg-page)] px-3 sm:px-4"
+        className="no-scrollbar flex h-10 items-center gap-1 overflow-x-auto border-t border-[var(--hairline)] bg-[var(--bg-page)] px-3 sm:px-4"
       >
         {sections.map((section) => {
           const isActive = section === activeSection;
           return (
             <button
               key={section}
+              ref={isActive ? activeSectionRef : null}
               type="button"
               onClick={() => onSelectSection(section)}
               className={`relative inline-flex h-8 shrink-0 items-center rounded-[6px] px-3 text-[13px] transition-[color,background-color] duration-150 ${

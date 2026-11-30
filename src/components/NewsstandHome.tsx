@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Calendar,
@@ -13,15 +13,16 @@ import {
   Plus,
   Search,
   Upload,
+  X,
 } from "lucide-react";
 import { IssueCard } from "@/components/IssueCard";
 import { IssueDetailModal } from "@/components/IssueDetailModal";
 import { NewsstandRow } from "@/components/NewsstandRow";
 import {
   PUBLICATION_CATEGORIES,
+  type EditionSummary,
   type PublicationCategory,
 } from "@/data/epaper";
-import type { EditionSummary } from "@/lib/serverEditionStore";
 
 type NavSection = "home" | "newspapers" | "magazines" | "mylist" | "archive";
 
@@ -67,12 +68,25 @@ export function NewsstandHome({
   const [selectedPublication, setSelectedPublication] = useState<string>("All");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [billboardIndex, setBillboardIndex] = useState(0);
+  const [billboardPaused, setBillboardPaused] = useState(false);
   const [detailEdition, setDetailEdition] = useState<EditionSummary | null>(
     null
   );
 
   const myListSet = useMemo(() => new Set(myList), [myList]);
+
+  // Debounce search query to avoid re-filtering on every keystroke.
+  const debounceTimer = useRef<ReturnType<typeof setTimeout>>(null);
+  useEffect(() => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    debounceTimer.current = setTimeout(() => setDebouncedQuery(query), 200);
+    return () => {
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    };
+  }, [query]);
 
   const sortedSummaries = useMemo(
     () => [...summaries].sort((a, b) => b.date.localeCompare(a.date)),
@@ -119,7 +133,7 @@ export function NewsstandHome({
     selectedCategory !== "All" ||
     selectedPublication !== "All" ||
     selectedDate !== "" ||
-    query.trim() !== "";
+    debouncedQuery.trim() !== "";
 
   const publicationsInScope = useMemo(() => {
     const scoped = sortedSummaries.filter((s) => {
@@ -134,7 +148,7 @@ export function NewsstandHome({
   }, [sortedSummaries, activeNav, selectedCategory]);
 
   const filteredSummaries = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return sortedSummaries.filter((ed) => {
       if (activeNav === "newspapers" && ed.category === "Magazines") {
         return false;
@@ -174,7 +188,7 @@ export function NewsstandHome({
     selectedCategory,
     selectedPublication,
     selectedDate,
-    query,
+    debouncedQuery,
   ]);
 
   function handleNavClick(next: NavSection) {
@@ -194,6 +208,39 @@ export function NewsstandHome({
   const featuredProgress = featuredEdition
     ? readingProgress[featuredEdition.id] ?? 0
     : 0;
+
+  const detailIssuesForPublication = useMemo(
+    () =>
+      detailEdition
+        ? sortedSummaries.filter(
+            (s) => s.publication === detailEdition.publication
+          )
+        : [],
+    [detailEdition, sortedSummaries]
+  );
+
+  // Gently auto-rotate featured hero issues while visible and unhovered.
+  useEffect(() => {
+    if (
+      isFiltering ||
+      detailEdition ||
+      billboardPaused ||
+      featuredPool.length <= 1
+    ) {
+      return;
+    }
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+
+    const interval = setInterval(() => {
+      setBillboardIndex((prev) => (prev + 1) % featuredPool.length);
+    }, 8000);
+    return () => clearInterval(interval);
+  }, [isFiltering, detailEdition, billboardPaused, featuredPool.length]);
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-page)]">
@@ -245,7 +292,17 @@ export function NewsstandHome({
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen((prev) => !prev)}
+              aria-expanded={mobileSearchOpen}
+              aria-label="Toggle search and date filter"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-white/15 bg-[#19191b] text-[#ededed] sm:hidden"
+            >
+              <Search size={15} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+
             <div className="relative hidden items-center md:flex">
               <Calendar
                 size={14}
@@ -258,8 +315,20 @@ export function NewsstandHome({
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 aria-label="Filter by date"
-                className="h-9 rounded-[8px] border border-white/15 bg-[#19191b] pl-8 pr-3 font-mono text-[12px] tabular-nums text-[#ededed] focus:border-[var(--accent)] focus:outline-none"
+                className={`h-9 rounded-[8px] border border-white/15 bg-[#19191b] pl-8 font-mono text-[12px] tabular-nums text-[#ededed] [color-scheme:dark] focus:border-[var(--accent)] focus:outline-none ${
+                  selectedDate ? "pr-7" : "pr-3"
+                }`}
               />
+              {selectedDate && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate("")}
+                  aria-label="Clear date filter"
+                  className="absolute right-2 text-[#85858b] hover:text-white"
+                >
+                  <X size={13} strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             <div className="relative hidden sm:block">
@@ -315,7 +384,7 @@ export function NewsstandHome({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 overflow-x-auto border-t border-white/10 px-4 py-2 lg:hidden">
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-t border-white/10 px-4 py-2 lg:hidden">
           {(
             [
               { id: "home", label: "Home" },
@@ -342,12 +411,73 @@ export function NewsstandHome({
             );
           })}
         </div>
+
+        {(mobileSearchOpen || query || selectedDate) && (
+          <div className="flex items-center gap-2 border-t border-white/10 px-4 py-2.5 md:hidden">
+            <div className="relative flex-1 sm:hidden">
+              <Search
+                size={14}
+                strokeWidth={1.5}
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#85858b]"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search titles, topics"
+                aria-label="Search publications and topics"
+                className="h-9 w-full rounded-[8px] border border-white/15 bg-[#19191b] pl-8 pr-3 text-[13px] text-[#ededed] placeholder:text-[#85858b] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              aria-label="Filter by date"
+              className="h-9 rounded-[8px] border border-white/15 bg-[#19191b] px-2.5 font-mono text-[12px] text-[#ededed] [color-scheme:dark] focus:border-[var(--accent)] focus:outline-none"
+            />
+            {(selectedDate || query) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDate("");
+                  setQuery("");
+                }}
+                aria-label="Reset search filters"
+                className="inline-flex h-9 shrink-0 items-center justify-center rounded-[8px] border border-white/15 bg-[#19191b] px-2.5 text-[12px] text-[#a1a1a6] hover:text-white"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       <main className="flex-1 pb-16">
         {!isFiltering && featuredEdition && (
-          <section className="relative border-b border-[var(--hairline)] bg-[var(--bg-well)] text-[#ededed]">
-            <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-center gap-8 px-4 py-10 sm:px-8 sm:py-14 lg:grid-cols-12 lg:gap-12">
+          <section
+            onMouseEnter={() => setBillboardPaused(true)}
+            onMouseLeave={() => setBillboardPaused(false)}
+            onFocusCapture={() => setBillboardPaused(true)}
+            onBlurCapture={() => setBillboardPaused(false)}
+            className="relative overflow-hidden border-b border-[var(--hairline)] bg-[var(--bg-well)] text-[#ededed]"
+          >
+            {featuredEdition.coverThumbnailUrl && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-20"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={featuredEdition.coverThumbnailUrl}
+                  alt=""
+                  className="h-full w-full scale-110 object-cover blur-3xl"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-well)] via-[var(--bg-well)]/80 to-transparent" />
+              </div>
+            )}
+            <div className="relative z-10 mx-auto grid max-w-[1440px] grid-cols-1 items-center gap-8 px-4 py-10 sm:px-8 sm:py-14 lg:grid-cols-12 lg:gap-12">
               <div className="animate-craft-rise lg:col-span-7">
                 <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] tabular-nums">
                   <span className="rounded-[4px] bg-[var(--accent)] px-2 py-0.5 font-medium text-white">
@@ -494,6 +624,8 @@ export function NewsstandHome({
                     <img
                       src={featuredEdition.coverThumbnailUrl}
                       alt={`${featuredEdition.publication} cover`}
+                      loading="eager"
+                      decoding="async"
                       className="h-full w-full object-cover object-top"
                     />
                   ) : (
@@ -578,11 +710,12 @@ export function NewsstandHome({
               onDeleteEdition={onDeleteEdition}
             />
 
-            {categoryShelves.map((shelf) => (
+            {categoryShelves.map((shelf, idx) => (
               <NewsstandRow
                 key={shelf.category}
                 title={shelf.category}
                 items={shelf.items}
+                deferUntilVisible={idx >= 2}
                 readingProgress={readingProgress}
                 myListSet={myListSet}
                 loadingEditionId={loadingEditionId}
@@ -648,6 +781,18 @@ export function NewsstandHome({
                       {dateStr}
                     </button>
                   ))}
+                  {(selectedDate ||
+                    query ||
+                    selectedCategory !== "All" ||
+                    selectedPublication !== "All") && (
+                    <button
+                      type="button"
+                      onClick={() => handleNavClick("home")}
+                      className="h-8 rounded-[6px] border border-[var(--hairline)] bg-[var(--bg-page)] px-3 text-[12px] text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                    >
+                      Clear all
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -750,14 +895,9 @@ export function NewsstandHome({
       </main>
 
       <IssueDetailModal
+        key={detailEdition?.id ?? "none"}
         edition={detailEdition}
-        allIssuesForPublication={
-          detailEdition
-            ? sortedSummaries.filter(
-                (s) => s.publication === detailEdition.publication
-              )
-            : []
-        }
+        allIssuesForPublication={detailIssuesForPublication}
         readingProgress={readingProgress}
         isInMyList={detailEdition ? myListSet.has(detailEdition.id) : false}
         isAdmin={isAdmin}

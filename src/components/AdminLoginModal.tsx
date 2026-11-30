@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { Lock, X } from "lucide-react";
 import { encryptedFetchJson } from "@/lib/cryptoTransport";
+import { useModalBehavior } from "@/lib/useModalBehavior";
 
 interface AdminLoginModalProps {
   open: boolean;
@@ -20,6 +21,8 @@ export function AdminLoginModal({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useModalBehavior(open, onClose, submitting);
 
   if (!open) {
     return null;
@@ -70,9 +73,9 @@ export function AdminLoginModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      className="animate-fade-in fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-md rounded-[16px] border border-[var(--hairline)] bg-[var(--bg-card)] p-6 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
+      <div className="animate-scale-up w-full max-w-md rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.4)]">
         <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-4">
           <div className="flex items-center gap-2">
             <Lock

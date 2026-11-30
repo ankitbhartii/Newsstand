@@ -1,7 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
 import {
   DEFAULT_PUBLICATION_NAME,
+  normalizeLookupToken,
   type NewspaperArticle,
   type NewspaperPage,
   type ReaderHighlight,
@@ -41,7 +43,17 @@ export function BroadsheetPage({
   onSelectArticle,
   onLookupWord,
 }: BroadsheetPageProps) {
-  const pageHighlights = highlights.filter((h) => h.pageId === page.id);
+  const highlightByWord = useMemo(() => {
+    const map = new Map<string, ReaderHighlight>();
+    for (const h of highlights) {
+      if (h.pageId === page.id) {
+        map.set(h.word.toLowerCase(), h);
+      }
+    }
+    return map;
+  }, [highlights, page.id]);
+
+  const activeWordLower = activeLookupWord?.toLowerCase() ?? "";
 
   function handleSelectionLookup(event: React.MouseEvent<HTMLDivElement>) {
     const selection = window.getSelection()?.toString().trim();
@@ -62,13 +74,15 @@ export function BroadsheetPage({
     return (
       <div
         onMouseUp={handleSelectionLookup}
-        className="relative w-[740px] overflow-hidden rounded-[4px] border border-[var(--hairline-strong)] bg-white shadow-[0_8px_24px_rgba(31,27,22,0.08)]"
+        className="relative w-[min(780px,calc(100vw-2rem))] overflow-hidden rounded-[4px] border border-[var(--hairline-strong)] bg-white shadow-[0_8px_24px_rgba(31,27,22,0.08)] md:w-[780px]"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={page.imageUrl}
           alt={`${editionName} page ${page.pageNumber}`}
           draggable={false}
+          loading="eager"
+          decoding="async"
           className="block h-auto w-full select-none"
         />
 
@@ -91,16 +105,14 @@ export function BroadsheetPage({
                   className="absolute flex items-center justify-between overflow-hidden leading-none"
                 >
                   {words.map((word, idx) => {
-                    const normalized = word
-                      .toLowerCase()
-                      .replace(/^[^a-z0-9]+|[^a-z0-9'-]+$/g, "");
-                    const matchedHighlight = pageHighlights.find(
-                      (h) => h.word.toLowerCase() === normalized
-                    );
+                    const normalized = normalizeLookupToken(word);
+                    const matchedHighlight = normalized
+                      ? highlightByWord.get(normalized)
+                      : undefined;
                     const isPressed =
-                      Boolean(activeLookupWord) &&
+                      Boolean(activeWordLower) &&
                       Boolean(normalized) &&
-                      activeLookupWord?.toLowerCase() === normalized;
+                      activeWordLower === normalized;
 
                     return (
                       <span
@@ -143,7 +155,7 @@ export function BroadsheetPage({
   const articles = page.articles ?? [];
 
   return (
-    <article className="w-[740px] rounded-[4px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-8 text-[var(--text-primary)] shadow-[0_8px_24px_rgba(31,27,22,0.08)]">
+    <article className="w-[min(780px,calc(100vw-2rem))] rounded-[4px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-5 text-[var(--text-primary)] shadow-[0_8px_24px_rgba(31,27,22,0.08)] sm:p-8 md:w-[780px]">
       {page.pageNumber === 1 ? (
         <header className="border-b-2 border-[var(--text-primary)] pb-4">
           <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
@@ -151,12 +163,14 @@ export function BroadsheetPage({
             <span>{date}</span>
             <span>Page 01</span>
           </div>
-          <h2 className="mt-3 text-center font-serif text-[44px] leading-none tracking-[-0.02em] text-[var(--text-primary)]">
+          <h2 className="mt-3 text-center font-serif text-[32px] leading-none tracking-[-0.02em] text-[var(--text-primary)] sm:text-[44px]">
             {publicationName || DEFAULT_PUBLICATION_NAME}
           </h2>
-          <div className="mt-3 flex items-center justify-between border-t border-[var(--hairline)] pt-2 text-[12px] text-[var(--text-secondary)]">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2 text-[12px] text-[var(--text-secondary)]">
             <span>{page.section}</span>
-            <span>Click any story block to open Article View</span>
+            <span className="hidden sm:inline">
+              Click any story block to open Article View
+            </span>
           </div>
         </header>
       ) : (
@@ -171,7 +185,7 @@ export function BroadsheetPage({
         </header>
       )}
 
-      <div className="mt-6 grid grid-cols-2 gap-6">
+      <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 sm:gap-6">
         {articles.map((story) => {
           const isSelected = story.id === selectedArticleId;
           return (
@@ -180,7 +194,7 @@ export function BroadsheetPage({
               type="button"
               onClick={() => onSelectArticle(story)}
               className={`group flex flex-col rounded-[8px] border p-4 text-left transition-[border-color,background-color] duration-150 [transition-timing-function:var(--ease-craft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
-                story.colSpan === 2 ? "col-span-2" : "col-span-1"
+                story.colSpan === 2 ? "sm:col-span-2" : "sm:col-span-1"
               } ${
                 isSelected
                   ? "border-[var(--accent)] bg-[var(--accent-soft)]"
@@ -198,7 +212,7 @@ export function BroadsheetPage({
 
               <h3
                 className={`mt-2 font-serif font-normal leading-[1.12] text-[var(--text-primary)] ${
-                  story.colSpan === 2 ? "text-[30px]" : "text-[22px]"
+                  story.colSpan === 2 ? "text-[26px] sm:text-[30px]" : "text-[22px]"
                 }`}
               >
                 {story.headline}

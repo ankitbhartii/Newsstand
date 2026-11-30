@@ -157,3 +157,18 @@ export function deriveSharedKeyForHeader(
   ) as JsonWebKey;
   return deriveSharedAesKey(keyId, clientJwk);
 }
+
+/** Parses either a plaintext JSON body or an E2EE envelope, throwing HandshakeError on stale keyIds. */
+export function parseEncryptedOrPlainBody<T>(
+  rawBody: EncryptedEnvelope | T
+): { data: T; sharedKey: Buffer | null } {
+  if (
+    rawBody &&
+    typeof rawBody === "object" &&
+    "encrypted" in rawBody &&
+    (rawBody as EncryptedEnvelope).encrypted
+  ) {
+    return decryptEnvelope<T>(rawBody as EncryptedEnvelope);
+  }
+  return { data: rawBody as T, sharedKey: null };
+}

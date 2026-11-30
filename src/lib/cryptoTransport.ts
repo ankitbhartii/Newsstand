@@ -29,6 +29,41 @@ function fromBase64(base64: string): Uint8Array {
   return bytes;
 }
 
+interface CachedE2eeSession {
+  keyId: string;
+  aesKey: CryptoKey;
+  clientPublicKeyJwk: JsonWebKey;
+}
+
+/** Cached session to avoid a handshake roundtrip on every API call. */
+let cachedSession: CachedE2eeSession | null = null;
+
+/** In-flight handshake promise prevents duplicate parallel handshakes. */
+let handshakeInFlight: Promise<CachedE2eeSession> | null = null;
+
+async function getOrCreateSession(): Promise<CachedE2eeSession> {
+  if (cachedSession) return cachedSession;
+
+  // Prevent duplicate handshakes when multiple calls fire at once.
+  if (handshakeInFlight) return handshakeInFlight;
+
+  handshakeInFlight = createEphemeralSession()
+    .then((session) => {
+      cachedSession = session;
+      return session;
+    })
+    .finally(() => {
+      handshakeInFlight = null;
+    });
+
+  return handshakeInFlight;
+}
+
+/** Invalidate the cached session (e.g. on 400 "unknown keyId" errors). */
+function invalidateSession() {
+  cachedSession = null;
+}
+
 async function createEphemeralSession() {
   const res = await fetch("/api/crypto/handshake", { cache: "no-store" });
   if (!res.ok) {
@@ -96,7 +131,8 @@ async function decryptResponse<T>(
 
 /**
  * Performs an end-to-end encrypted API call using ECDH P-256 + AES-256-GCM.
- * Request bodies (when present) and JSON responses are encrypted in transit.
+ * Sessions are cached to avoid a /handshake roundtrip on every request.
+ * On stale-key errors, the session is re-established transparently.
  */
 export async function encryptedFetchJson<T>(
   url: string,
@@ -119,7 +155,23 @@ export async function encryptedFetchJson<T>(
     return { ok: fallbackRes.ok, status: fallbackRes.status, data: json };
   }
 
-  const { keyId, aesKey, clientPublicKeyJwk } = await createEphemeralSession();
+  const result = await attemptEncryptedFetch<T>(url, method, options.body);
+
+  // Retry once on stale-key errors (server restarted / redeployed).
+  if (result.status === 400) {
+    invalidateSession();
+    return attemptEncryptedFetch<T>(url, method, options.body);
+  }
+
+  return result;
+}
+
+async function attemptEncryptedFetch<T>(
+  url: string,
+  method: string,
+  body?: unknown
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const { keyId, aesKey, clientPublicKeyJwk } = await getOrCreateSession();
   const headers: Record<string, string> = {
     "x-e2ee-key-id": keyId,
     "x-e2ee-client-key": toBase64(
@@ -128,9 +180,9 @@ export async function encryptedFetchJson<T>(
   };
 
   let requestBody: string | undefined;
-  if (options.body !== undefined) {
+  if (body !== undefined) {
     const iv = window.crypto.getRandomValues(new Uint8Array(12));
-    const encoded = new TextEncoder().encode(JSON.stringify(options.body));
+    const encoded = new TextEncoder().encode(JSON.stringify(body));
     const encryptedBuffer = await window.crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
       aesKey,
