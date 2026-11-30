@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/instrument-serif/400.css";
+
+:root {
+  --bg-page: #f7f4ee;
+  --bg-card: #fdfbf7;
+  --bg-raised: #efe9df;
+  --bg-well: #161513;
+  --text-primary: #1f1b16;
+  --text-secondary: #5e554a;
+  --text-muted: #7b7266;
+  --hairline: rgba(31, 27, 22, 0.1);
+  --hairline-strong: rgba(31, 27, 22, 0.18);
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-text: #fdfbf7;
+  --accent-soft: rgba(29, 78, 216, 0.08);
+  --btn-primary-bg: #1f1b16;
+  --btn-primary-hover: #332c24;
+  --btn-primary-text: #f7f4ee;
+  --positive: #16a34a;
+  --negative: #dc2626;
+  --shadow-card: 0 1px 2px rgba(31, 27, 22, 0.05);
+  --ease-craft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-page: #161513;
+    --bg-card: #1c1a18;
+    --bg-raised: #262421;
+    --bg-well: #12110f;
+    --text-primary: #efe9de;
+    --text-secondary: #aaa398;
+    --text-muted: #8a847a;
+    --hairline: rgba(239, 233, 222, 0.09);
+    --hairline-strong: rgba(239, 233, 222, 0.18);
+    --accent: #60a5fa;
+    --accent-hover: #93c5fd;
+    --accent-text: #12110f;
+    --accent-soft: rgba(96, 165, 250, 0.12);
+    --btn-primary-bg: #efe9de;
+    --btn-primary-hover: #dcd4c6;
+    --btn-primary-text: #161513;
+    --positive: #4cc38a;
+    --negative: #e5484d;
+    --shadow-card: none;
+  }
+}
+
+@theme inline {
+  --color-background: var(--bg-page);
+  --color-foreground: var(--text-primary);
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+@keyframes craft-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-craft-rise {
+  animation: craft-rise 360ms var(--ease-craft) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-craft-rise {
+    animation: none;
+  }
+}

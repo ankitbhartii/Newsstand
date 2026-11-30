@@ -1,0 +1,342 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { BroadsheetPage } from "@/components/BroadsheetPage";
+import type { WordSelectionTarget } from "@/components/WordLookupPopover";
+import type {
+  NewspaperArticle,
+  NewspaperPage,
+  ReaderHighlight,
+} from "@/data/epaper";
+
+interface PageCanvasProps {
+  pages: NewspaperPage[];
+  currentPageIndex: number;
+  publicationName: string;
+  editionName: string;
+  date: string;
+  zoom: number;
+  pan: { x: number; y: number };
+  spreadMode: boolean;
+  clipMode: boolean;
+  selectedArticleId: string | null;
+  activeLookupPageId: string | null;
+  activeLookupWord: string | null;
+  highlights: ReaderHighlight[];
+  onPanChange: (next: { x: number; y: number }) => void;
+  onZoomChange: (nextZoom: number) => void;
+  onPrevPage: () => void;
+  onNextPage: () => void;
+  onSelectArticle: (article: NewspaperArticle) => void;
+  onLookupWord: (target: WordSelectionTarget) => void;
+  onClipComplete: () => void;
+}
+
+interface ClipRect {
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+}
+
+/**
+ * Zoomable, pannable reading viewport with single/spread views, region clipping,
+ * and mobile swipe + pinch-to-zoom touch gestures.
+ */
+export function PageCanvas({
+  pages,
+  currentPageIndex,
+  publicationName,
+  editionName,
+  date,
+  zoom,
+  pan,
+  spreadMode,
+  clipMode,
+  selectedArticleId,
+  activeLookupPageId,
+  activeLookupWord,
+  highlights,
+  onPanChange,
+  onZoomChange,
+  onPrevPage,
+  onNextPage,
+  onSelectArticle,
+  onLookupWord,
+  onClipComplete,
+}: PageCanvasProps) {
+  const [dragging, setDragging] = useState(false);
+  const [clipRect, setClipRect] = useState<ClipRect | null>(null);
+  const [clipToast, setClipToast] = useState<string | null>(null);
+
+  const primaryWrapperRef = useRef<HTMLDivElement>(null);
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
+  const touchSwipeStart = useRef<{ x: number; y: number } | null>(null);
+  const pinchStartDistance = useRef<number | null>(null);
+  const pinchStartZoom = useRef<number>(zoom);
+
+  const primaryPage = pages[currentPageIndex];
+  const secondaryPage =
+    spreadMode && currentPageIndex + 1 < pages.length
+      ? pages[currentPageIndex + 1]
+      : null;
+
+  function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (clipMode && primaryWrapperRef.current) {
+      const rect = primaryWrapperRef.current.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
+      setClipRect({ startX: x, startY: y, endX: x, endY: y });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+
+    if (zoom <= 100) return;
+    if ((event.target as HTMLElement).closest("button, [role='button']")) return;
+    setDragging(true);
+    dragOrigin.current = {
+      x: event.clientX - pan.x,
+      y: event.clientY - pan.y,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (clipMode && clipRect && primaryWrapperRef.current) {
+      const rect = primaryWrapperRef.current.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
+      setClipRect((prev) => (prev ? { ...prev, endX: x, endY: y } : null));
+      return;
+    }
+
+    if (!dragging || !dragOrigin.current) return;
+    onPanChange({
+      x: event.clientX - dragOrigin.current.x,
+      y: event.clientY - dragOrigin.current.y,
+    });
+  }
+
+  function exportClippedRegion(rect: ClipRect) {
+    if (!primaryWrapperRef.current || !primaryPage) return;
+    const box = primaryWrapperRef.current.getBoundingClientRect();
+    const left = Math.min(rect.startX, rect.endX);
+    const top = Math.min(rect.startY, rect.endY);
+    const width = Math.abs(rect.endX - rect.startX);
+    const height = Math.abs(rect.endY - rect.startY);
+
+    if (width < 20 || height < 20) return;
+
+    const img = primaryWrapperRef.current.querySelector("img");
+    if (img && img.complete && img.naturalWidth > 0) {
+      const scaleX = img.naturalWidth / box.width;
+      const scaleY = img.naturalHeight / box.height;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(width * scaleX);
+      canvas.height = Math.round(height * scaleY);
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(
+          img,
+          left * scaleX,
+          top * scaleY,
+          width * scaleX,
+          height * scaleY,
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        );
+        const url = canvas.toDataURL("image/png");
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${publicationName
+          .toLowerCase()
+          .replace(/\s+/g, "-")}-p${primaryPage.pageNumber}-clip.png`;
+        link.click();
+        setClipToast("Clipping downloaded");
+        setTimeout(() => setClipToast(null), 2000);
+      }
+    } else {
+      setClipToast("Clipping works on uploaded PDF/image pages");
+      setTimeout(() => setClipToast(null), 2200);
+    }
+  }
+
+  function handlePointerUp() {
+    if (clipMode && clipRect) {
+      exportClippedRegion(clipRect);
+      setClipRect(null);
+      onClipComplete();
+      return;
+    }
+    setDragging(false);
+    dragOrigin.current = null;
+  }
+
+  function handleTouchStart(event: React.TouchEvent<HTMLDivElement>) {
+    if (event.touches.length === 2) {
+      const dx = event.touches[0].clientX - event.touches[1].clientX;
+      const dy = event.touches[0].clientY - event.touches[1].clientY;
+      pinchStartDistance.current = Math.hypot(dx, dy);
+      pinchStartZoom.current = zoom;
+      touchSwipeStart.current = null;
+    } else if (event.touches.length === 1 && zoom === 100 && !clipMode) {
+      touchSwipeStart.current = {
+        x: event.touches[0].clientX,
+        y: event.touches[0].clientY,
+      };
+    }
+  }
+
+  function handleTouchMove(event: React.TouchEvent<HTMLDivElement>) {
+    if (event.touches.length === 2 && pinchStartDistance.current) {
+      const dx = event.touches[0].clientX - event.touches[1].clientX;
+      const dy = event.touches[0].clientY - event.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const ratio = dist / pinchStartDistance.current;
+      const nextZoom = Math.max(
+        75,
+        Math.min(225, Math.round((pinchStartZoom.current * ratio) / 5) * 5)
+      );
+      onZoomChange(nextZoom);
+    }
+  }
+
+  function handleTouchEnd(event: React.TouchEvent<HTMLDivElement>) {
+    pinchStartDistance.current = null;
+    if (touchSwipeStart.current && event.changedTouches.length === 1) {
+      const dx = event.changedTouches[0].clientX - touchSwipeStart.current.x;
+      const dy = event.changedTouches[0].clientY - touchSwipeStart.current.y;
+      if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        if (dx < 0) {
+          onNextPage();
+        } else {
+          onPrevPage();
+        }
+      }
+      touchSwipeStart.current = null;
+    }
+  }
+
+  if (!primaryPage) {
+    return null;
+  }
+
+  const scale = zoom / 100;
+  const clipBoxStyle = clipRect
+    ? {
+        left: `${Math.min(clipRect.startX, clipRect.endX)}px`,
+        top: `${Math.min(clipRect.startY, clipRect.endY)}px`,
+        width: `${Math.abs(clipRect.endX - clipRect.startX)}px`,
+        height: `${Math.abs(clipRect.endY - clipRect.startY)}px`,
+      }
+    : null;
+
+  return (
+    <div
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      className={`relative flex-1 overflow-auto bg-[var(--bg-raised)] p-4 sm:p-8 ${
+        clipMode
+          ? "cursor-crosshair select-none"
+          : zoom > 100
+            ? dragging
+              ? "cursor-grabbing"
+              : "cursor-grab"
+            : "cursor-default"
+      }`}
+    >
+      {clipMode && (
+        <div className="pointer-events-none fixed left-1/2 top-28 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--accent)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[12px] text-[var(--accent)] shadow-[var(--shadow-card)]">
+          Drag across any region to save a PNG clipping
+        </div>
+      )}
+
+      {clipToast && (
+        <div
+          role="status"
+          className="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-2 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-card)]"
+        >
+          {clipToast}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={onPrevPage}
+        disabled={currentPageIndex === 0}
+        aria-label="Previous page"
+        className="fixed left-4 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+        style={{ left: "auto" }}
+      >
+        <ChevronLeft size={18} strokeWidth={1.5} aria-hidden="true" />
+      </button>
+
+      <div className="mx-auto flex min-h-full w-fit items-start justify-center pb-8">
+        <div
+          style={{
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
+            transformOrigin: "top center",
+          }}
+          className="flex items-start gap-6 transition-transform duration-150 [transition-timing-function:var(--ease-craft)]"
+        >
+          <div ref={primaryWrapperRef} className="relative">
+            <BroadsheetPage
+              page={primaryPage}
+              publicationName={publicationName}
+              editionName={editionName}
+              date={date}
+              selectedArticleId={selectedArticleId}
+              activeLookupWord={
+                activeLookupPageId === primaryPage.id ? activeLookupWord : null
+              }
+              highlights={highlights}
+              onSelectArticle={onSelectArticle}
+              onLookupWord={onLookupWord}
+            />
+            {clipBoxStyle && (
+              <div
+                style={clipBoxStyle}
+                className="pointer-events-none absolute z-20 border-2 border-[var(--accent)] bg-[var(--accent-soft)]"
+              />
+            )}
+          </div>
+          {secondaryPage && (
+            <BroadsheetPage
+              page={secondaryPage}
+              publicationName={publicationName}
+              editionName={editionName}
+              date={date}
+              selectedArticleId={selectedArticleId}
+              activeLookupWord={
+                activeLookupPageId === secondaryPage.id
+                  ? activeLookupWord
+                  : null
+              }
+              highlights={highlights}
+              onSelectArticle={onSelectArticle}
+              onLookupWord={onLookupWord}
+            />
+          )}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={onNextPage}
+        disabled={currentPageIndex >= pages.length - 1}
+        aria-label="Next page"
+        className="fixed right-6 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+      >
+        <ChevronRight size={18} strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
