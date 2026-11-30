@@ -2,20 +2,28 @@
 
 import { useMemo, useState } from "react";
 import {
-  ArrowUpRight,
+  BookOpen,
   Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Info,
   Lock,
   LogOut,
-  Pencil,
+  Plus,
   Search,
-  Trash2,
   Upload,
 } from "lucide-react";
+import { IssueCard } from "@/components/IssueCard";
+import { IssueDetailModal } from "@/components/IssueDetailModal";
+import { NewsstandRow } from "@/components/NewsstandRow";
 import {
   PUBLICATION_CATEGORIES,
   type PublicationCategory,
 } from "@/data/epaper";
 import type { EditionSummary } from "@/lib/serverEditionStore";
+
+type NavSection = "home" | "newspapers" | "magazines" | "mylist" | "archive";
 
 interface NewsstandHomeProps {
   summaries: EditionSummary[];
@@ -23,141 +31,234 @@ interface NewsstandHomeProps {
   adminUsername: string | null;
   loadingEditionId: string | null;
   readingProgress: Record<string, number>;
+  myList: string[];
   onOpenEdition: (editionId: string) => void;
   onOpenUpload: () => void;
   onEditEdition: (summary: EditionSummary) => void;
   onDeleteEdition: (editionId: string) => void;
+  onToggleMyList: (editionId: string) => void;
   onOpenAdminLogin: () => void;
   onAdminLogout: () => void;
 }
 
-/** Newsstand home page with category, publication, date-wise, and full-text filtering. */
+/**
+ * Netflix-inspired Newsstand Home Page with Hero Billboard, Continue Reading,
+ * My List, Top Editions, Category Carousels, and an Archive Grid view.
+ */
 export function NewsstandHome({
   summaries,
   isAdmin,
   adminUsername,
   loadingEditionId,
   readingProgress,
+  myList,
   onOpenEdition,
   onOpenUpload,
   onEditEdition,
   onDeleteEdition,
+  onToggleMyList,
   onOpenAdminLogin,
   onAdminLogout,
 }: NewsstandHomeProps) {
+  const [activeNav, setActiveNav] = useState<NavSection>("home");
   const [selectedCategory, setSelectedCategory] = useState<
     "All" | PublicationCategory
   >("All");
   const [selectedPublication, setSelectedPublication] = useState<string>("All");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [query, setQuery] = useState("");
+  const [billboardIndex, setBillboardIndex] = useState(0);
+  const [detailEdition, setDetailEdition] = useState<EditionSummary | null>(
+    null
+  );
+
+  const myListSet = useMemo(() => new Set(myList), [myList]);
+
+  const sortedSummaries = useMemo(
+    () => [...summaries].sort((a, b) => b.date.localeCompare(a.date)),
+    [summaries]
+  );
+
+  const featuredUploaded = sortedSummaries.filter((s) => s.isUploaded);
+  const featuredPool =
+    featuredUploaded.length > 0
+      ? featuredUploaded
+          .concat(sortedSummaries.filter((s) => !s.isUploaded))
+          .slice(0, 5)
+      : sortedSummaries.slice(0, 5);
+
+  const featuredEdition =
+    featuredPool[billboardIndex % Math.max(1, featuredPool.length)] ??
+    sortedSummaries[0];
+
+  const continueReadingItems = useMemo(
+    () =>
+      sortedSummaries.filter((s) => (readingProgress[s.id] ?? 0) > 0),
+    [sortedSummaries, readingProgress]
+  );
+
+  const myListItems = useMemo(
+    () => sortedSummaries.filter((s) => myListSet.has(s.id)),
+    [sortedSummaries, myListSet]
+  );
 
   const availableDates = useMemo(() => {
     const unique = Array.from(new Set(summaries.map((e) => e.date)));
     return unique.sort((a, b) => b.localeCompare(a));
   }, [summaries]);
 
-  const categoryCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    counts.set("All", summaries.length);
-    for (const cat of PUBLICATION_CATEGORIES) {
-      counts.set(cat, 0);
-    }
-    for (const ed of summaries) {
-      counts.set(ed.category, (counts.get(ed.category) ?? 0) + 1);
-    }
-    return counts;
-  }, [summaries]);
+  const categoryShelves = useMemo(() => {
+    return PUBLICATION_CATEGORIES.map((category) => ({
+      category,
+      items: sortedSummaries.filter((s) => s.category === category),
+    })).filter((shelf) => shelf.items.length > 0);
+  }, [sortedSummaries]);
+
+  const isFiltering =
+    activeNav !== "home" ||
+    selectedCategory !== "All" ||
+    selectedPublication !== "All" ||
+    selectedDate !== "" ||
+    query.trim() !== "";
 
   const publicationsInScope = useMemo(() => {
-    const scoped =
-      selectedCategory === "All"
-        ? summaries
-        : summaries.filter((e) => e.category === selectedCategory);
+    const scoped = sortedSummaries.filter((s) => {
+      if (activeNav === "newspapers" && s.category === "Magazines")
+        return false;
+      if (activeNav === "magazines" && s.category !== "Magazines") return false;
+      if (selectedCategory !== "All" && s.category !== selectedCategory)
+        return false;
+      return true;
+    });
     return Array.from(new Set(scoped.map((e) => e.publication)));
-  }, [summaries, selectedCategory]);
-
-  const datesByPublication = useMemo(() => {
-    const map = new Map<string, EditionSummary[]>();
-    for (const ed of summaries) {
-      const list = map.get(ed.publication) ?? [];
-      list.push(ed);
-      map.set(ed.publication, list);
-    }
-    for (const list of map.values()) {
-      list.sort((a, b) => b.date.localeCompare(a.date));
-    }
-    return map;
-  }, [summaries]);
+  }, [sortedSummaries, activeNav, selectedCategory]);
 
   const filteredSummaries = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return summaries
-      .filter((ed) => {
-        if (selectedCategory !== "All" && ed.category !== selectedCategory) {
-          return false;
-        }
-        if (
-          selectedPublication !== "All" &&
-          ed.publication !== selectedPublication
-        ) {
-          return false;
-        }
-        if (selectedDate && ed.date !== selectedDate) {
-          return false;
-        }
-        if (!q) return true;
-        return (
-          ed.publication.toLowerCase().includes(q) ||
-          ed.name.toLowerCase().includes(q) ||
-          ed.category.toLowerCase().includes(q) ||
-          ed.city.toLowerCase().includes(q) ||
-          ed.date.includes(q) ||
-          ed.searchText.toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [summaries, query, selectedCategory, selectedDate, selectedPublication]);
+    return sortedSummaries.filter((ed) => {
+      if (activeNav === "newspapers" && ed.category === "Magazines") {
+        return false;
+      }
+      if (activeNav === "magazines" && ed.category !== "Magazines") {
+        return false;
+      }
+      if (activeNav === "mylist" && !myListSet.has(ed.id)) {
+        return false;
+      }
+      if (selectedCategory !== "All" && ed.category !== selectedCategory) {
+        return false;
+      }
+      if (
+        selectedPublication !== "All" &&
+        ed.publication !== selectedPublication
+      ) {
+        return false;
+      }
+      if (selectedDate && ed.date !== selectedDate) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        ed.publication.toLowerCase().includes(q) ||
+        ed.name.toLowerCase().includes(q) ||
+        ed.category.toLowerCase().includes(q) ||
+        ed.city.toLowerCase().includes(q) ||
+        ed.date.includes(q) ||
+        ed.searchText.toLowerCase().includes(q)
+      );
+    });
+  }, [
+    sortedSummaries,
+    activeNav,
+    myListSet,
+    selectedCategory,
+    selectedPublication,
+    selectedDate,
+    query,
+  ]);
+
+  function handleNavClick(next: NavSection) {
+    setActiveNav(next);
+    setSelectedPublication("All");
+    if (next === "home") {
+      setSelectedCategory("All");
+      setSelectedDate("");
+      setQuery("");
+    } else if (next === "magazines") {
+      setSelectedCategory("Magazines");
+    } else {
+      setSelectedCategory("All");
+    }
+  }
+
+  const featuredProgress = featuredEdition
+    ? readingProgress[featuredEdition.id] ?? 0
+    : 0;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-page)]">
-      <header className="sticky top-0 z-40 border-b border-[var(--hairline)] bg-[var(--bg-card)]">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0 text-[var(--text-primary)]"
+      <header className="sticky top-0 z-40 border-b border-[var(--hairline)] bg-[var(--bg-well)]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-8">
+          <div className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={() => handleNavClick("home")}
+              className="flex items-center gap-2.5 text-left"
             >
-              <path
-                d="M2.5 13.5V2.5H13.5M6.5 13.5V6.5H13.5"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="square"
-              />
-            </svg>
-            <span className="font-serif text-[22px] leading-none text-[var(--text-primary)]">
-              Newsstand
-            </span>
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] bg-[var(--accent)] font-serif text-[20px] leading-none text-white">
+                N
+              </span>
+              <span className="font-serif text-[24px] leading-none tracking-[-0.01em] text-[#ededed]">
+                Newsstand
+              </span>
+            </button>
+
+            <nav
+              aria-label="Primary library navigation"
+              className="hidden items-center gap-1 lg:flex"
+            >
+              {(
+                [
+                  { id: "home", label: "Home" },
+                  { id: "newspapers", label: "Newspapers" },
+                  { id: "magazines", label: "Magazines" },
+                  { id: "mylist", label: `My List (${myList.length})` },
+                  { id: "archive", label: "Archive" },
+                ] as const
+              ).map((tab) => {
+                const active = activeNav === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleNavClick(tab.id)}
+                    className={`h-9 rounded-[6px] px-3 text-[13px] transition-colors duration-150 ${
+                      active
+                        ? "font-medium text-white"
+                        : "text-[#a1a1a6] hover:text-white"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <div className="relative hidden items-center md:flex">
               <Calendar
                 size={14}
                 strokeWidth={1.5}
                 aria-hidden="true"
-                className="pointer-events-none absolute left-3 text-[var(--text-muted)]"
+                className="pointer-events-none absolute left-3 text-[#85858b]"
               />
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                aria-label="Filter issues by date"
-                className="h-9 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] pl-8 pr-3 font-mono text-[12px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                aria-label="Filter by date"
+                className="h-9 rounded-[8px] border border-white/15 bg-[#19191b] pl-8 pr-3 font-mono text-[12px] tabular-nums text-[#ededed] focus:border-[var(--accent)] focus:outline-none"
               />
             </div>
 
@@ -166,29 +267,29 @@ export function NewsstandHome({
                 size={14}
                 strokeWidth={1.5}
                 aria-hidden="true"
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#85858b]"
               />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search titles or topics"
+                placeholder="Titles, topics, dates"
                 aria-label="Search publications and topics"
-                className="h-9 w-52 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] pl-8 pr-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                className="h-9 w-48 rounded-[8px] border border-white/15 bg-[#19191b] pl-8 pr-3 text-[13px] text-[#ededed] placeholder:text-[#85858b] focus:border-[var(--accent)] focus:outline-none lg:w-60"
               />
             </div>
 
             {isAdmin ? (
               <>
-                <span className="hidden font-mono text-[12px] text-[var(--text-muted)] md:inline">
-                  Admin: {adminUsername ?? "admin"}
+                <span className="hidden font-mono text-[12px] text-[#a1a1a6] xl:inline">
+                  {adminUsername ?? "admin"}
                 </span>
                 <button
                   type="button"
                   onClick={onOpenUpload}
-                  className="inline-flex h-9 items-center gap-2 rounded-[8px] bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-text)] transition-[background-color,transform] duration-150 [transition-timing-function:var(--ease-craft)] hover:bg-[var(--accent-hover)] active:scale-[0.98]"
+                  className="inline-flex h-9 items-center gap-2 rounded-[8px] bg-[var(--accent)] px-3.5 text-[13px] font-medium text-white transition-[background-color,transform] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.98]"
                 >
-                  <Upload size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <Upload size={14} strokeWidth={1.5} aria-hidden="true" />
                   <span>Admin Upload</span>
                 </button>
                 <button
@@ -196,17 +297,16 @@ export function NewsstandHome({
                   onClick={onAdminLogout}
                   aria-label="Sign out admin"
                   title="Sign out admin"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-3 text-[13px] text-[var(--text-secondary)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-white/15 bg-[#19191b] px-3 text-[13px] text-[#a1a1a6] transition-colors duration-150 hover:text-white"
                 >
                   <LogOut size={14} strokeWidth={1.5} aria-hidden="true" />
-                  <span className="hidden sm:inline">Sign out</span>
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={onOpenAdminLogin}
-                className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-white/15 bg-[#19191b] px-3 text-[13px] font-medium text-[#ededed] transition-colors duration-150 hover:bg-[#232325]"
               >
                 <Lock size={14} strokeWidth={1.5} aria-hidden="true" />
                 <span>Admin</span>
@@ -215,295 +315,458 @@ export function NewsstandHome({
           </div>
         </div>
 
-        <div className="border-t border-[var(--hairline)] bg-[var(--bg-page)]">
-          <div className="mx-auto flex h-11 max-w-6xl items-center gap-1 overflow-x-auto px-4 sm:px-6">
-            {(["All", ...PUBLICATION_CATEGORIES] as const).map((cat) => {
-              const isSelected = selectedCategory === cat;
-              const count = categoryCounts.get(cat) ?? 0;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => {
-                    setSelectedCategory(cat);
-                    setSelectedPublication("All");
-                  }}
-                  className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-[6px] px-3 text-[13px] transition-[background-color,color] duration-150 ${
-                    isSelected
-                      ? "bg-[var(--bg-card)] font-medium text-[var(--accent)] shadow-[var(--shadow-card)]"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <span>{cat === "All" ? "All Publications" : cat}</span>
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                    {String(count).padStart(2, "0")}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        <div className="flex items-center gap-1 overflow-x-auto border-t border-white/10 px-4 py-2 lg:hidden">
+          {(
+            [
+              { id: "home", label: "Home" },
+              { id: "newspapers", label: "Newspapers" },
+              { id: "magazines", label: "Magazines" },
+              { id: "mylist", label: `My List (${myList.length})` },
+              { id: "archive", label: "Archive" },
+            ] as const
+          ).map((tab) => {
+            const active = activeNav === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleNavClick(tab.id)}
+                className={`h-8 shrink-0 rounded-[6px] px-3 text-[12px] ${
+                  active
+                    ? "bg-[#232325] font-medium text-white"
+                    : "text-[#a1a1a6]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
-        <div className="flex flex-col justify-between gap-4 border-b border-[var(--hairline)] pb-6">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <h1 className="font-serif text-[36px] font-normal leading-[1.08] tracking-[-0.01em] text-[var(--text-primary)] sm:text-[44px]">
-                {selectedCategory === "All"
-                  ? "Publications Archive"
-                  : selectedCategory}
-              </h1>
-              <p className="mt-2 text-[14px] text-[var(--text-secondary)]">
-                Browse newspapers by category, publication title, issue date, or
-                topic
-              </p>
-            </div>
+      <main className="flex-1 pb-16">
+        {!isFiltering && featuredEdition && (
+          <section className="relative border-b border-[var(--hairline)] bg-[var(--bg-well)] text-[#ededed]">
+            <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-center gap-8 px-4 py-10 sm:px-8 sm:py-14 lg:grid-cols-12 lg:gap-12">
+              <div className="animate-craft-rise lg:col-span-7">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] tabular-nums">
+                  <span className="rounded-[4px] bg-[var(--accent)] px-2 py-0.5 font-medium text-white">
+                    Featured
+                  </span>
+                  <span className="text-[#ededed]">
+                    {featuredEdition.category}
+                  </span>
+                  <span className="text-[#85858b]">·</span>
+                  <span className="text-[#a1a1a6]">{featuredEdition.date}</span>
+                  <span className="text-[#85858b]">·</span>
+                  <span className="text-[#a1a1a6]">
+                    {featuredEdition.pageCount}{" "}
+                    {featuredEdition.pageCount === 1 ? "page" : "pages"}
+                  </span>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedDate("")}
-                className={`h-8 rounded-[6px] border px-3 font-mono text-[12px] transition-[background-color,color,border-color] duration-150 ${
-                  selectedDate === ""
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                    : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                All dates
-              </button>
-              {availableDates.slice(0, 5).map((dateStr) => (
-                <button
-                  key={dateStr}
-                  type="button"
-                  onClick={() => setSelectedDate(dateStr)}
-                  className={`h-8 rounded-[6px] border px-3 font-mono text-[12px] tabular-nums transition-[background-color,color,border-color] duration-150 ${
-                    selectedDate === dateStr
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                      : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {dateStr}
-                </button>
-              ))}
-            </div>
-          </div>
+                <h1 className="mt-4 font-serif text-[44px] font-normal leading-[1.03] tracking-[-0.02em] text-white sm:text-[60px]">
+                  {featuredEdition.publication}
+                </h1>
 
-          {publicationsInScope.length > 1 && (
-            <div className="flex flex-wrap items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setSelectedPublication("All")}
-                className={`h-8 rounded-[6px] border px-3 text-[12px] transition-[background-color,color,border-color] duration-150 ${
-                  selectedPublication === "All"
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                    : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                All titles
-              </button>
-              {publicationsInScope.map((pub) => (
-                <button
-                  key={pub}
-                  type="button"
-                  onClick={() => setSelectedPublication(pub)}
-                  className={`h-8 rounded-[6px] border px-3 text-[12px] transition-[background-color,color,border-color] duration-150 ${
-                    selectedPublication === pub
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                      : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {pub}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+                <p className="mt-3 text-[16px] font-medium text-[#d4d4d8]">
+                  {featuredEdition.name} · {featuredEdition.city}
+                </p>
 
-        {filteredSummaries.length === 0 ? (
-          <div className="mt-12 rounded-[16px] border border-[var(--hairline)] bg-[var(--bg-card)] p-10 text-center">
-            <p className="text-[16px] font-medium text-[var(--text-primary)]">
-              No issues match the selected filters
-            </p>
-            <p className="mt-2 text-[14px] text-[var(--text-secondary)]">
-              {selectedDate
-                ? `No newspaper archived for ${selectedDate}`
-                : "Try another category or search term"}
-            </p>
-            <div className="mt-6 flex justify-center gap-3">
-              {selectedDate && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedDate("")}
-                  className="inline-flex h-10 items-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-4 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-raised)]"
-                >
-                  Show all dates
-                </button>
-              )}
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={onOpenUpload}
-                  className="inline-flex h-10 items-center gap-2 rounded-[8px] bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent-hover)]"
-                >
-                  <Upload size={15} strokeWidth={1.5} aria-hidden="true" />
-                  <span>Publish issue</span>
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredSummaries.map((edition) => {
-              const siblingDates =
-                datesByPublication.get(edition.publication) ?? [];
-              const isLoading = loadingEditionId === edition.id;
-              const savedPageIdx = readingProgress[edition.id] ?? 0;
+                <p className="mt-4 max-w-[38rem] text-[15px] leading-6 text-[#a1a1a6]">
+                  {featuredEdition.coverHeadline ??
+                    "Open the full interactive broadsheet and magazine reader with clickable dictionary lookup, highlights, and clippings"}
+                  {featuredEdition.coverSummary
+                    ? ` — ${featuredEdition.coverSummary}`
+                    : ""}
+                </p>
 
-              return (
-                <article
-                  key={edition.id}
-                  className="group flex flex-col rounded-[16px] border border-[var(--hairline)] bg-[var(--bg-card)] p-4 shadow-[var(--shadow-card)] transition-[border-color] duration-150 hover:border-[var(--hairline-strong)]"
-                >
+                <div className="mt-8 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => onOpenEdition(edition.id)}
-                    className="relative aspect-[3/4] w-full overflow-hidden rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                    disabled={loadingEditionId === featuredEdition.id}
+                    onClick={() => onOpenEdition(featuredEdition.id)}
+                    className="inline-flex h-11 items-center gap-2 rounded-[8px] bg-[#ededed] px-6 text-[14px] font-medium text-[#141415] transition-[background-color,transform] duration-150 hover:bg-white active:scale-[0.98] disabled:opacity-60"
                   >
-                    {edition.coverThumbnailUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={edition.coverThumbnailUrl}
-                        alt={`${edition.publication} front page`}
-                        className="h-full w-full object-cover object-top"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col justify-between p-5">
-                        <div className="border-b-2 border-[var(--text-primary)] pb-3">
-                          <div className="flex justify-between font-mono text-[10px] text-[var(--text-muted)]">
-                            <span>{edition.city}</span>
-                            <span>{edition.date}</span>
-                          </div>
-                          <p className="mt-2 text-center font-serif text-[24px] leading-none text-[var(--text-primary)]">
-                            {edition.publication}
-                          </p>
-                        </div>
-                        <div className="my-4 space-y-2">
-                          <p className="font-serif text-[18px] leading-snug text-[var(--text-primary)]">
-                            {edition.coverHeadline ?? edition.name}
-                          </p>
-                          <p className="line-clamp-3 text-[12px] leading-5 text-[var(--text-secondary)]">
-                            {edition.coverSummary ??
-                              "Click to open full broadsheet reader"}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 border-t border-[var(--hairline)] pt-3">
-                          <div className="h-12 rounded-[4px] bg-[var(--bg-raised)]" />
-                          <div className="h-12 rounded-[4px] bg-[var(--bg-raised)]" />
-                        </div>
-                      </div>
-                    )}
+                    <BookOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span>
+                      {loadingEditionId === featuredEdition.id
+                        ? "Loading..."
+                        : featuredProgress > 0
+                          ? `Resume page ${String(featuredProgress + 1).padStart(
+                              2,
+                              "0"
+                            )}`
+                          : "Read issue"}
+                    </span>
                   </button>
 
-                  <div className="mt-4 flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                    <span className="text-[var(--accent)]">
-                      {edition.category}
+                  <button
+                    type="button"
+                    onClick={() => setDetailEdition(featuredEdition)}
+                    className="inline-flex h-11 items-center gap-2 rounded-[8px] border border-white/20 bg-[#232325] px-5 text-[14px] font-medium text-[#ededed] transition-[background-color] duration-150 hover:bg-[#2d2d30]"
+                  >
+                    <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span>More Info</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleMyList(featuredEdition.id)}
+                    className="inline-flex h-11 items-center gap-2 rounded-[8px] border border-white/15 bg-transparent px-4 text-[14px] font-medium text-[#ededed] transition-[background-color,border-color] duration-150 hover:bg-white/10"
+                  >
+                    {myListSet.has(featuredEdition.id) ? (
+                      <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                    <span>
+                      {myListSet.has(featuredEdition.id)
+                        ? "In My List"
+                        : "My List"}
                     </span>
-                    <span>{edition.date}</span>
-                  </div>
+                  </button>
+                </div>
 
-                  <h2 className="mt-1 font-serif text-[24px] font-normal leading-tight text-[var(--text-primary)]">
-                    {edition.publication}
-                  </h2>
-
-                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-                    {edition.name} · {edition.pageCount}{" "}
-                    {edition.pageCount === 1 ? "page" : "pages"}
-                  </p>
-
-                  {siblingDates.length > 1 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {siblingDates.slice(0, 4).map((sibling) => {
-                        const isSame = sibling.id === edition.id;
-                        return (
-                          <button
-                            key={sibling.id}
-                            type="button"
-                            onClick={() => onOpenEdition(sibling.id)}
-                            className={`h-6 rounded-[4px] border px-2 font-mono text-[11px] tabular-nums transition-[background-color,color] duration-150 ${
-                              isSame
-                                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                                : "border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                            }`}
-                          >
-                            {sibling.date}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-3">
+                {featuredPool.length > 1 && (
+                  <div className="mt-8 flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={isLoading}
-                      onClick={() => onOpenEdition(edition.id)}
-                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[13px] font-medium text-[var(--btn-primary-text)] transition-[background-color] duration-150 hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+                      onClick={() =>
+                        setBillboardIndex(
+                          (prev) =>
+                            (prev - 1 + featuredPool.length) %
+                            featuredPool.length
+                        )
+                      }
+                      aria-label="Previous featured issue"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-[#19191b] text-[#a1a1a6] hover:text-white"
                     >
-                      <span>
-                        {isLoading
-                          ? "Loading..."
-                          : savedPageIdx > 0
-                            ? `Resume p.${String(savedPageIdx + 1).padStart(
-                                2,
-                                "0"
-                              )}`
-                            : "Read issue"}
-                      </span>
-                      <ArrowUpRight
-                        size={14}
+                      <ChevronLeft
+                        size={15}
                         strokeWidth={1.5}
                         aria-hidden="true"
                       />
                     </button>
-
-                    {isAdmin && edition.isUploaded && (
-                      <>
+                    <div className="flex items-center gap-1.5">
+                      {featuredPool.map((item, idx) => (
                         <button
+                          key={item.id}
                           type="button"
-                          onClick={() => onEditEdition(edition)}
-                          aria-label={`Edit ${edition.publication}`}
-                          title="Edit issue details"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                        >
-                          <Pencil
-                            size={15}
-                            strokeWidth={1.5}
-                            aria-hidden="true"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteEdition(edition.id)}
-                          aria-label={`Delete ${edition.publication}`}
-                          title="Remove uploaded issue"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                        >
-                          <Trash2
-                            size={15}
-                            strokeWidth={1.5}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </>
-                    )}
+                          onClick={() => setBillboardIndex(idx)}
+                          aria-label={`Show ${item.publication}`}
+                          className={`h-1.5 rounded-full transition-[width,background-color] duration-150 ${
+                            idx === billboardIndex % featuredPool.length
+                              ? "w-6 bg-[var(--accent)]"
+                              : "w-2 bg-white/25 hover:bg-white/45"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBillboardIndex(
+                          (prev) => (prev + 1) % featuredPool.length
+                        )
+                      }
+                      aria-label="Next featured issue"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-[#19191b] text-[#a1a1a6] hover:text-white"
+                    >
+                      <ChevronRight
+                        size={15}
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                    </button>
                   </div>
-                </article>
-              );
-            })}
+                )}
+              </div>
+
+              <div className="animate-craft-rise flex justify-center lg:col-span-5 lg:justify-end">
+                <button
+                  type="button"
+                  onClick={() => onOpenEdition(featuredEdition.id)}
+                  className="group relative aspect-[3/4] w-[260px] overflow-hidden rounded-[12px] border border-white/15 bg-[#19191b] text-left shadow-[0_24px_48px_rgba(0,0,0,0.55)] transition-transform duration-300 [transition-timing-function:var(--ease-craft)] hover:scale-[1.02] sm:w-[300px]"
+                >
+                  {featuredEdition.coverThumbnailUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={featuredEdition.coverThumbnailUrl}
+                      alt={`${featuredEdition.publication} cover`}
+                      className="h-full w-full object-cover object-top"
+                    />
+                  ) : (
+                    <div className="flex h-full flex-col justify-between bg-[#fdfbf7] p-6 text-[#171717]">
+                      <div className="border-b-2 border-[#171717] pb-3">
+                        <div className="flex justify-between font-mono text-[10px] text-[#737373]">
+                          <span>{featuredEdition.city}</span>
+                          <span>{featuredEdition.date}</span>
+                        </div>
+                        <p className="mt-2 text-center font-serif text-[26px] leading-none">
+                          {featuredEdition.publication}
+                        </p>
+                      </div>
+                      <div className="my-4 space-y-2">
+                        <p className="font-serif text-[19px] leading-snug">
+                          {featuredEdition.coverHeadline ?? featuredEdition.name}
+                        </p>
+                        <p className="line-clamp-4 text-[12px] leading-5 text-[#525252]">
+                          {featuredEdition.coverSummary ??
+                            "Click to open full broadsheet reader"}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 border-t border-black/10 pt-3">
+                        <div className="h-12 rounded-[4px] bg-[#efe9df]" />
+                        <div className="h-12 rounded-[4px] bg-[#efe9df]" />
+                      </div>
+                    </div>
+                  )}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {!isFiltering ? (
+          <div className="mt-6 space-y-4">
+            <NewsstandRow
+              title="Continue Reading"
+              subtitle="Pick up where you left off"
+              items={continueReadingItems}
+              readingProgress={readingProgress}
+              myListSet={myListSet}
+              loadingEditionId={loadingEditionId}
+              isAdmin={isAdmin}
+              onOpenEdition={onOpenEdition}
+              onOpenDetail={setDetailEdition}
+              onToggleMyList={onToggleMyList}
+              onEditEdition={onEditEdition}
+              onDeleteEdition={onDeleteEdition}
+            />
+
+            <NewsstandRow
+              title="My List"
+              subtitle="Pinned newspapers & magazines"
+              items={myListItems}
+              readingProgress={readingProgress}
+              myListSet={myListSet}
+              loadingEditionId={loadingEditionId}
+              isAdmin={isAdmin}
+              onExploreAll={() => handleNavClick("mylist")}
+              onOpenEdition={onOpenEdition}
+              onOpenDetail={setDetailEdition}
+              onToggleMyList={onToggleMyList}
+              onEditEdition={onEditEdition}
+              onDeleteEdition={onDeleteEdition}
+            />
+
+            <NewsstandRow
+              title="Top Editions Today"
+              subtitle="Latest uploads & daily issues"
+              items={sortedSummaries.slice(0, 8)}
+              showRanks
+              readingProgress={readingProgress}
+              myListSet={myListSet}
+              loadingEditionId={loadingEditionId}
+              isAdmin={isAdmin}
+              onExploreAll={() => handleNavClick("archive")}
+              onOpenEdition={onOpenEdition}
+              onOpenDetail={setDetailEdition}
+              onToggleMyList={onToggleMyList}
+              onEditEdition={onEditEdition}
+              onDeleteEdition={onDeleteEdition}
+            />
+
+            {categoryShelves.map((shelf) => (
+              <NewsstandRow
+                key={shelf.category}
+                title={shelf.category}
+                items={shelf.items}
+                readingProgress={readingProgress}
+                myListSet={myListSet}
+                loadingEditionId={loadingEditionId}
+                isAdmin={isAdmin}
+                onExploreAll={() => {
+                  setActiveNav("archive");
+                  setSelectedCategory(shelf.category);
+                }}
+                onOpenEdition={onOpenEdition}
+                onOpenDetail={setDetailEdition}
+                onToggleMyList={onToggleMyList}
+                onEditEdition={onEditEdition}
+                onDeleteEdition={onDeleteEdition}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="mx-auto max-w-[1440px] px-4 pt-8 sm:px-8">
+            <div className="flex flex-col gap-4 border-b border-[var(--hairline)] pb-6">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+                <div>
+                  <h1 className="font-serif text-[36px] font-normal leading-[1.08] text-[var(--text-primary)]">
+                    {activeNav === "mylist"
+                      ? "My List"
+                      : activeNav === "magazines"
+                        ? "Magazines"
+                        : activeNav === "newspapers"
+                          ? "Newspapers"
+                          : selectedCategory !== "All"
+                            ? selectedCategory
+                            : "Full Archive"}
+                  </h1>
+                  <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
+                    {filteredSummaries.length}{" "}
+                    {filteredSummaries.length === 1 ? "issue" : "issues"}
+                    {selectedDate ? ` on ${selectedDate}` : ""}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate("")}
+                    className={`h-8 rounded-[6px] border px-3 font-mono text-[12px] ${
+                      selectedDate === ""
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                        : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    All dates
+                  </button>
+                  {availableDates.slice(0, 5).map((dateStr) => (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      onClick={() => setSelectedDate(dateStr)}
+                      className={`h-8 rounded-[6px] border px-3 font-mono text-[12px] tabular-nums ${
+                        selectedDate === dateStr
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                          : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {dateStr}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(["All", ...PUBLICATION_CATEGORIES] as const).map((cat) => {
+                  const isCatSelected = selectedCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory(cat);
+                        setSelectedPublication("All");
+                      }}
+                      className={`h-8 rounded-[6px] border px-3 text-[12px] ${
+                        isCatSelected
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
+                          : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {cat === "All" ? "All categories" : cat}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {publicationsInScope.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPublication("All")}
+                    className={`h-8 rounded-[6px] border px-3 text-[12px] ${
+                      selectedPublication === "All"
+                        ? "border-[var(--hairline-strong)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]"
+                        : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    All titles
+                  </button>
+                  {publicationsInScope.map((pub) => (
+                    <button
+                      key={pub}
+                      type="button"
+                      onClick={() => setSelectedPublication(pub)}
+                      className={`h-8 rounded-[6px] border px-3 text-[12px] ${
+                        selectedPublication === pub
+                          ? "border-[var(--hairline-strong)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]"
+                          : "border-[var(--hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {pub}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {filteredSummaries.length === 0 ? (
+              <div className="mt-10 rounded-[16px] border border-[var(--hairline)] bg-[var(--bg-card)] p-10 text-center">
+                <p className="text-[16px] font-medium text-[var(--text-primary)]">
+                  {activeNav === "mylist"
+                    ? "Your list is empty"
+                    : "No issues match your filters"}
+                </p>
+                <p className="mt-2 text-[14px] text-[var(--text-secondary)]">
+                  {activeNav === "mylist"
+                    ? "Click the + button on any newspaper or magazine to save it here"
+                    : "Try clearing the date filter or switching categories"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleNavClick("home")}
+                  className="mt-6 inline-flex h-10 items-center rounded-[8px] bg-[var(--btn-primary-bg)] px-5 text-[13px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
+                >
+                  Back to Home
+                </button>
+              </div>
+            ) : (
+              <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {filteredSummaries.map((edition) => (
+                  <IssueCard
+                    key={edition.id}
+                    edition={edition}
+                    savedPageIdx={readingProgress[edition.id] ?? 0}
+                    isInMyList={myListSet.has(edition.id)}
+                    isLoading={loadingEditionId === edition.id}
+                    isAdmin={isAdmin}
+                    variant="grid"
+                    onOpenEdition={onOpenEdition}
+                    onOpenDetail={setDetailEdition}
+                    onToggleMyList={onToggleMyList}
+                    onEditEdition={onEditEdition}
+                    onDeleteEdition={onDeleteEdition}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
       </main>
+
+      <IssueDetailModal
+        edition={detailEdition}
+        allIssuesForPublication={
+          detailEdition
+            ? sortedSummaries.filter(
+                (s) => s.publication === detailEdition.publication
+              )
+            : []
+        }
+        readingProgress={readingProgress}
+        isInMyList={detailEdition ? myListSet.has(detailEdition.id) : false}
+        isAdmin={isAdmin}
+        onClose={() => setDetailEdition(null)}
+        onOpenEdition={onOpenEdition}
+        onToggleMyList={onToggleMyList}
+        onEditEdition={onEditEdition}
+        onDeleteEdition={onDeleteEdition}
+      />
     </div>
   );
 }

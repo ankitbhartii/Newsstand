@@ -30,6 +30,7 @@ import type {
 const HIGHLIGHTS_STORAGE_KEY = "epaper-reader-highlights-v1";
 const PROGRESS_STORAGE_KEY = "epaper-reading-progress-v1";
 const BOOKMARKS_STORAGE_KEY = "epaper-bookmarks-v1";
+const MYLIST_STORAGE_KEY = "epaper-mylist-v1";
 
 function toSummary(ed: NewspaperEdition): EditionSummary {
   const cover = ed.pages[0];
@@ -104,6 +105,7 @@ export function EpaperReader() {
     Record<string, number>
   >({});
   const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [myList, setMyList] = useState<string[]>([]);
   const [missingDateNotice, setMissingDateNotice] = useState<string | null>(
     null
   );
@@ -150,6 +152,10 @@ export function EpaperReader() {
         if (savedBm) {
           setBookmarks(JSON.parse(savedBm) as string[]);
         }
+        const savedList = window.localStorage.getItem(MYLIST_STORAGE_KEY);
+        if (savedList) {
+          setMyList(JSON.parse(savedList) as string[]);
+        }
       } catch {
         // Ignore storage read errors.
       } finally {
@@ -173,10 +179,11 @@ export function EpaperReader() {
         BOOKMARKS_STORAGE_KEY,
         JSON.stringify(bookmarks)
       );
+      window.localStorage.setItem(MYLIST_STORAGE_KEY, JSON.stringify(myList));
     } catch {
       // Ignore storage quota errors.
     }
-  }, [highlights, readingProgress, bookmarks]);
+  }, [highlights, readingProgress, bookmarks, myList]);
 
   const activeEdition = useMemo(
     () =>
@@ -475,6 +482,14 @@ export function EpaperReader() {
     );
   }
 
+  function handleToggleMyList(editionId: string) {
+    setMyList((prev) =>
+      prev.includes(editionId)
+        ? prev.filter((id) => id !== editionId)
+        : [...prev, editionId]
+    );
+  }
+
   const existingHighlight = lookupTarget
     ? highlights.find(
         (h) =>
@@ -597,6 +612,7 @@ export function EpaperReader() {
           adminUsername={adminUsername}
           loadingEditionId={loadingEditionId}
           readingProgress={readingProgress}
+          myList={myList}
           onOpenEdition={handleSelectEdition}
           onOpenUpload={() => {
             if (isAdmin) setUploadOpen(true);
@@ -605,6 +621,7 @@ export function EpaperReader() {
             if (isAdmin) setEditingSummary(summary);
           }}
           onDeleteEdition={handleDeleteEdition}
+          onToggleMyList={handleToggleMyList}
           onOpenAdminLogin={() => setAdminLoginOpen(true)}
           onAdminLogout={handleAdminLogout}
         />
