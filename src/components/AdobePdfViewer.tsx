@@ -3,6 +3,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, FileText } from "lucide-react";
 
+interface AdobeViewerApis {
+  gotoLocation: (pageNumber: number) => Promise<void>;
+}
+
+interface AdobeViewerInstance {
+  getAPIs: () => Promise<AdobeViewerApis>;
+}
+
 interface AdobeDcView {
   previewFile: (
     content: {
@@ -10,7 +18,7 @@ interface AdobeDcView {
       metaData: { fileName: string };
     },
     config: Record<string, unknown>
-  ) => void;
+  ) => Promise<AdobeViewerInstance>;
 }
 
 declare global {
@@ -27,26 +35,36 @@ declare global {
 interface AdobePdfViewerProps {
   pdfUrl: string;
   fileName: string;
+  currentPageNumber?: number;
   onBackToVector: () => void;
 }
 
 /**
  * Official Adobe PDF Embed API viewer (uses NEXT_PUBLIC_ADOBE_CLIENT_ID when
- * configured in Vercel / .env.local), with setup instructions fallback otherwise.
+ * configured in Vercel / .env.local), with full-height iframe wrapper and
+ * page synchronization with thumbnails and section tabs.
  */
 export function AdobePdfViewer({
   pdfUrl,
   fileName,
+  currentPageNumber = 1,
   onBackToVector,
 }: AdobePdfViewerProps) {
   const containerId = `adobe-pdf-view-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const clientId = process.env.NEXT_PUBLIC_ADOBE_CLIENT_ID ?? "";
   const mountedRef = useRef(false);
+  const apisRef = useRef<AdobeViewerApis | null>(null);
+  const initialPageRef = useRef(currentPageNumber);
   const [sdkError, setSdkError] = useState<string | null>(null);
+
+  useEffect(() => {
+    initialPageRef.current = currentPageNumber;
+  }, [currentPageNumber]);
 
   useEffect(() => {
     if (!clientId || !pdfUrl) return;
     mountedRef.current = true;
+    apisRef.current = null;
 
     const scriptId = "adobe-pdf-embed-sdk";
     let scriptEl = document.getElementById(
@@ -60,7 +78,7 @@ export function AdobePdfViewer({
           clientId,
           divId: containerId,
         });
-        view.previewFile(
+        const previewPromise = view.previewFile(
           {
             content: { location: { url: pdfUrl } },
             metaData: { fileName },
@@ -74,6 +92,17 @@ export function AdobePdfViewer({
             enableSearchAPIs: true,
           }
         );
+
+        Promise.resolve(previewPromise)
+          .then((adobeViewer) => adobeViewer?.getAPIs?.())
+          .then((apis) => {
+            if (!mountedRef.current || !apis) return;
+            apisRef.current = apis;
+            if (initialPageRef.current > 1) {
+              void apis.gotoLocation(initialPageRef.current).catch(() => null);
+            }
+          })
+          .catch(() => null);
       } catch {
         setSdkError(
           "Adobe PDF Embed failed to initialize for this domain. Check your Adobe Client ID domain allowlist."
@@ -98,9 +127,15 @@ export function AdobePdfViewer({
 
     return () => {
       mountedRef.current = false;
+      apisRef.current = null;
       document.removeEventListener("adobe_dc_view_sdk.ready", initViewer);
     };
   }, [clientId, containerId, fileName, pdfUrl]);
+
+  useEffect(() => {
+    if (!apisRef.current || currentPageNumber < 1) return;
+    void apisRef.current.gotoLocation(currentPageNumber).catch(() => null);
+  }, [currentPageNumber]);
 
   if (!clientId || sdkError) {
     return (
@@ -125,7 +160,7 @@ export function AdobePdfViewer({
           <ol className="mt-4 list-decimal space-y-2 pl-5 text-[13px] leading-5 text-[var(--text-secondary)]">
             <li>
               Generate a free key at Adobe Developer Console → PDF Embed API and
-              add your Vercel domain (`newsstand-psi.vercel.app`) plus `localhost`.
+              bind your domain (`newsstand-psi.vercel.app`).
             </li>
             <li>
               Add{" "}
@@ -161,8 +196,8 @@ export function AdobePdfViewer({
   }
 
   return (
-    <div className="relative flex-1 bg-[var(--bg-raised)]">
-      <div id={containerId} className="h-full w-full" />
+    <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--bg-raised)]">
+      <div id={containerId} className="absolute inset-0 h-full w-full" />
     </div>
   );
 }

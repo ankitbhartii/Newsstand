@@ -1206,6 +1206,7 @@ export function EpaperReader() {
           <AdobePdfViewer
             pdfUrl={activeEdition.pdfUrl}
             fileName={`${activeEdition.publication} - ${activeEdition.date}.pdf`}
+            currentPageNumber={currentPage?.pageNumber ?? 1}
             onBackToVector={() => setViewMode("page")}
           />
         ) : viewMode === "page" ? (
