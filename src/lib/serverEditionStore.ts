@@ -20,7 +20,9 @@ const EDITIONS_DIR = path.join(DATA_ROOT, "editions");
 const SUMMARIES_DIR = path.join(DATA_ROOT, "summaries");
 const ASSETS_DIR = path.join(DATA_ROOT, "assets");
 
-const useVercelBlob = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const useVercelBlob = Boolean(
+  process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID
+);
 
 /** Reports whether uploads use durable storage or ephemeral Vercel /tmp disk. */
 export function getServerStorageStatus(): ServerStorageStatus {

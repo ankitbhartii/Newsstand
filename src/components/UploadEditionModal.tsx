@@ -251,9 +251,13 @@ export function UploadEditionModal({
               This deployment is falling back to temporary{" "}
               <code className="rounded bg-black/30 px-1 font-mono">/tmp</code>{" "}
               storage, so page images may return 404 across serverless
-              instances or reset on redeploy. Connect a Blob Store (
+              instances or reset on redeploy. Connect a Public Blob Store (
               <code className="rounded bg-black/30 px-1 font-mono">
                 BLOB_READ_WRITE_TOKEN
+              </code>{" "}
+              or{" "}
+              <code className="rounded bg-black/30 px-1 font-mono">
+                BLOB_STORE_ID
               </code>
               ) in Vercel Dashboard → Storage, then redeploy.
             </div>

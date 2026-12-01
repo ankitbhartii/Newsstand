@@ -473,9 +473,10 @@ export function NewsstandHome({
                 <strong>Vercel Blob not connected:</strong> Uploads currently
                 use ephemeral <code className="font-mono">/tmp</code> storage,
                 which causes 404 images across serverless containers and resets
-                on redeploy. Connect a Vercel Blob Store (
-                <code className="font-mono">BLOB_READ_WRITE_TOKEN</code>) in
-                Vercel → Storage, then redeploy.
+                on redeploy. Connect a Public Vercel Blob Store (
+                <code className="font-mono">BLOB_READ_WRITE_TOKEN</code> or{" "}
+                <code className="font-mono">BLOB_STORE_ID</code>) in Vercel →
+                Storage, then redeploy.
               </span>
             </div>
           </div>
