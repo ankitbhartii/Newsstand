@@ -12,13 +12,14 @@ import {
   type EncryptedEnvelope,
 } from "@/lib/apiCrypto";
 import {
+  getServerStorageStatus,
   listServerEditionSummaries,
   writeServerEdition,
 } from "@/lib/serverEditionStore";
 
 export async function GET(request: Request) {
   const summaries = await listServerEditionSummaries();
-  const payload = { summaries };
+  const payload = { summaries, storage: getServerStorageStatus() };
 
   const keyId = request.headers.get("x-e2ee-key-id");
   const clientKey = request.headers.get("x-e2ee-client-key");

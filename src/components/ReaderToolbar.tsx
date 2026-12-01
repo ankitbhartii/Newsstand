@@ -161,7 +161,7 @@ export function ReaderToolbar({
             id="edition-select"
             value={activeEdition.id}
             onChange={(e) => onSelectEdition(e.target.value)}
-            className="h-9 max-w-[180px] rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:max-w-[220px] sm:px-3"
+            className="h-9 max-w-[180px] rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:max-w-[260px] sm:px-3"
           >
             {editions.map((edition) => (
               <option key={edition.id} value={edition.id}>

@@ -332,103 +332,109 @@ export function PageCanvas({
     : null;
 
   return (
-    <div
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onWheel={handleWheel}
-      onDoubleClick={handleDoubleClick}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      style={{ touchAction: clipMode || zoom > 100 ? "none" : "pan-y" }}
-      className={`relative flex-1 overflow-auto bg-[var(--bg-raised)] p-4 sm:p-8 ${
-        clipMode
-          ? "cursor-crosshair select-none"
-          : zoom > 100
-            ? dragging
-              ? "cursor-grabbing"
-              : "cursor-grab"
-            : "cursor-default"
-      }`}
-    >
-      {clipMode && (
-        <div className="pointer-events-none fixed left-1/2 top-28 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--accent)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[12px] text-[var(--accent)] shadow-[var(--shadow-card)]">
-          Drag across any region to save a PNG clipping
-        </div>
-      )}
-
-      {clipToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="animate-craft-rise pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-2 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-card)]"
-        >
-          {clipToast}
-        </div>
-      )}
-
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <button
         type="button"
         onClick={onPrevPage}
         disabled={currentPageIndex === 0}
         aria-label="Previous page"
-        className="fixed left-6 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)]/90 text-[var(--text-secondary)] shadow-[var(--shadow-card)] backdrop-blur-sm transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+        className="absolute left-4 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--hairline-strong)] bg-[var(--bg-card)]/90 text-[var(--text-secondary)] shadow-[var(--shadow-card)] backdrop-blur-sm transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
       >
         <ChevronLeft size={18} strokeWidth={1.5} aria-hidden="true" />
       </button>
 
-      <div className="mx-auto flex min-h-full w-fit items-start justify-center pb-8">
-        <div
-          style={{
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
-            transformOrigin: "top center",
-          }}
-          className={`flex items-start gap-6 will-change-transform ${
-            dragging || isPinching
-              ? ""
-              : "transition-transform duration-150 [transition-timing-function:var(--ease-craft)]"
-          }`}
-        >
-          <div ref={primaryWrapperRef} className="relative">
-            <BroadsheetPage
-              page={primaryPage}
-              publicationName={publicationName}
-              editionName={editionName}
-              date={date}
-              selectedArticleId={selectedArticleId}
-              activeLookupWord={
-                activeLookupPageId === primaryPage.id ? activeLookupWord : null
-              }
-              highlights={highlights}
-              onSelectArticle={onSelectArticle}
-              onLookupWord={onLookupWord}
-            />
-            {clipBoxStyle && (
-              <div
-                style={clipBoxStyle}
-                className="pointer-events-none absolute z-20 border-2 border-[var(--accent)] bg-[var(--accent-soft)]"
+      <div
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+        onDoubleClick={handleDoubleClick}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        style={{ touchAction: clipMode || zoom > 100 ? "none" : "pan-y" }}
+        className={`subtle-scrollbar relative flex-1 overflow-auto bg-[var(--bg-raised)] p-4 sm:p-8 ${
+          clipMode
+            ? "cursor-crosshair select-none"
+            : zoom > 100
+              ? dragging
+                ? "cursor-grabbing"
+                : "cursor-grab"
+              : "cursor-default"
+        }`}
+      >
+        {clipMode && (
+          <div className="pointer-events-none fixed left-1/2 top-28 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--accent)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[12px] text-[var(--accent)] shadow-[var(--shadow-card)]">
+            Drag across any region to save a PNG clipping
+          </div>
+        )}
+
+        {clipToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-craft-rise pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] px-4 py-2 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-card)]"
+          >
+            {clipToast}
+          </div>
+        )}
+
+        <div className="mx-auto flex min-h-full w-fit items-start justify-center pb-8">
+          <div
+            style={{
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
+              transformOrigin: "top center",
+            }}
+            className={`flex items-start gap-6 will-change-transform ${
+              dragging || isPinching
+                ? ""
+                : "transition-transform duration-150 [transition-timing-function:var(--ease-craft)]"
+            }`}
+          >
+            <div ref={primaryWrapperRef} className="relative">
+              <BroadsheetPage
+                page={primaryPage}
+                publicationName={publicationName}
+                editionName={editionName}
+                date={date}
+                spreadMode={Boolean(secondaryPage)}
+                selectedArticleId={selectedArticleId}
+                activeLookupWord={
+                  activeLookupPageId === primaryPage.id
+                    ? activeLookupWord
+                    : null
+                }
+                highlights={highlights}
+                onSelectArticle={onSelectArticle}
+                onLookupWord={onLookupWord}
+              />
+              {clipBoxStyle && (
+                <div
+                  style={clipBoxStyle}
+                  className="pointer-events-none absolute z-20 border-2 border-[var(--accent)] bg-[var(--accent-soft)]"
+                />
+              )}
+            </div>
+            {secondaryPage && (
+              <BroadsheetPage
+                page={secondaryPage}
+                publicationName={publicationName}
+                editionName={editionName}
+                date={date}
+                spreadMode
+                selectedArticleId={selectedArticleId}
+                activeLookupWord={
+                  activeLookupPageId === secondaryPage.id
+                    ? activeLookupWord
+                    : null
+                }
+                highlights={highlights}
+                onSelectArticle={onSelectArticle}
+                onLookupWord={onLookupWord}
               />
             )}
           </div>
-          {secondaryPage && (
-            <BroadsheetPage
-              page={secondaryPage}
-              publicationName={publicationName}
-              editionName={editionName}
-              date={date}
-              selectedArticleId={selectedArticleId}
-              activeLookupWord={
-                activeLookupPageId === secondaryPage.id
-                  ? activeLookupWord
-                  : null
-              }
-              highlights={highlights}
-              onSelectArticle={onSelectArticle}
-              onLookupWord={onLookupWord}
-            />
-          )}
         </div>
       </div>
 
@@ -437,7 +443,7 @@ export function PageCanvas({
         onClick={onNextPage}
         disabled={currentPageIndex >= pages.length - 1}
         aria-label="Next page"
-        className="fixed right-6 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-card)]/90 text-[var(--text-secondary)] shadow-[var(--shadow-card)] backdrop-blur-sm transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+        className="absolute right-5 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--hairline-strong)] bg-[var(--bg-card)]/90 text-[var(--text-secondary)] shadow-[var(--shadow-card)] backdrop-blur-sm transition-[color,background-color] duration-150 hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
       >
         <ChevronRight size={18} strokeWidth={1.5} aria-hidden="true" />
       </button>

@@ -126,6 +126,11 @@ export interface EditionMetadataPatch {
   sectionRules?: Array<{ from: number; to: number; section: string }>;
 }
 
+export interface ServerStorageStatus {
+  persistent: boolean;
+  provider: "vercel-blob" | "local-disk" | "vercel-tmp-ephemeral";
+}
+
 /**
  * Builds a lightweight searchable summary from a full edition without retaining
  * heavy per-page text boxes or article arrays.

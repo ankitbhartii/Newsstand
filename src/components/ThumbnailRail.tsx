@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Bookmark, X } from "lucide-react";
+import { ResilientImage } from "@/components/ResilientImage";
 import type { NewspaperPage } from "@/data/epaper";
 
 interface ThumbnailRailProps {
@@ -39,7 +40,7 @@ export function ThumbnailRail({
   return (
     <aside
       aria-label="Page thumbnails"
-      className="animate-slide-in fixed inset-y-0 left-0 z-30 w-52 shrink-0 overflow-y-auto border-r border-[var(--hairline)] bg-[var(--bg-card)] p-3 shadow-2xl md:static md:z-auto md:shadow-none"
+      className="animate-slide-in subtle-scrollbar fixed inset-y-0 left-0 z-30 w-52 shrink-0 overflow-y-auto border-r border-[var(--hairline)] bg-[var(--bg-card)] p-3 shadow-2xl md:static md:z-auto md:shadow-none"
     >
       <div className="mb-3 flex items-center justify-between px-1">
         <span className="text-[12px] font-medium text-[var(--text-secondary)]">
@@ -85,12 +86,14 @@ export function ThumbnailRail({
             >
               <div className="flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-[4px] border border-[var(--hairline)] bg-[var(--bg-card)]">
                 {page.kind === "uploaded" && (page.thumbnailUrl || page.imageUrl) ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={page.thumbnailUrl || page.imageUrl}
+                  <ResilientImage
+                    src={page.thumbnailUrl || page.imageUrl || ""}
+                    fallbackSrc={page.imageUrl}
                     alt={`Page ${page.pageNumber}`}
                     loading="lazy"
                     decoding="async"
+                    fallbackLabel={`P.${page.pageNumber}`}
+                    fallbackClassName="h-full w-full"
                     className="h-full w-full object-cover object-top"
                   />
                 ) : (

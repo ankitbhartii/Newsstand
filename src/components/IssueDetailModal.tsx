@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BookOpen, Check, Pencil, Plus, Trash2, X } from "lucide-react";
+import { ResilientImage } from "@/components/ResilientImage";
 import type { EditionSummary } from "@/data/epaper";
 import { useModalBehavior } from "@/lib/useModalBehavior";
 
@@ -83,12 +84,13 @@ export function IssueDetailModal({
           <div className="sm:col-span-4">
             <div className="aspect-[3/4] w-full overflow-hidden rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] shadow-[var(--shadow-card)]">
               {edition.coverThumbnailUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <ResilientImage
                   src={edition.coverThumbnailUrl}
                   alt={`${edition.publication} cover`}
                   loading="lazy"
                   decoding="async"
+                  fallbackLabel={edition.publication}
+                  fallbackClassName="h-full w-full"
                   className="h-full w-full object-cover object-top"
                 />
               ) : (

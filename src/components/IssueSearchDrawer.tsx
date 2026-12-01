@@ -100,7 +100,7 @@ export function IssueSearchDrawer({
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="subtle-scrollbar flex-1 overflow-y-auto p-3">
         {query.trim().length < 2 ? (
           <p className="p-2 text-[13px] text-[var(--text-muted)]">
             Type at least 2 characters to search across all {pages.length} pages

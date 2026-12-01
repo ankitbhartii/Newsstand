@@ -7,9 +7,10 @@ import {
   type EditionSummary,
   type NewspaperEdition,
   type NewspaperPage,
+  type ServerStorageStatus,
 } from "@/data/epaper";
 
-export type { EditionMetadataPatch, EditionSummary };
+export type { EditionMetadataPatch, EditionSummary, ServerStorageStatus };
 
 const DATA_ROOT =
   process.env.VERCEL === "1"
@@ -20,6 +21,17 @@ const SUMMARIES_DIR = path.join(DATA_ROOT, "summaries");
 const ASSETS_DIR = path.join(DATA_ROOT, "assets");
 
 const useVercelBlob = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+
+/** Reports whether uploads use durable storage or ephemeral Vercel /tmp disk. */
+export function getServerStorageStatus(): ServerStorageStatus {
+  if (useVercelBlob) {
+    return { persistent: true, provider: "vercel-blob" };
+  }
+  if (process.env.VERCEL === "1") {
+    return { persistent: false, provider: "vercel-tmp-ephemeral" };
+  }
+  return { persistent: true, provider: "local-disk" };
+}
 
 function sanitizeId(rawId: string): string {
   return rawId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -108,6 +120,7 @@ async function storePageAssets(
               access: "public",
               allowOverwrite: true,
               contentType: decoded.mime,
+              cacheControlMaxAge: 60 * 60 * 24 * 365,
             }
           );
           imageUrl = blob.url;
@@ -124,6 +137,7 @@ async function storePageAssets(
               access: "public",
               allowOverwrite: true,
               contentType: decoded.mime,
+              cacheControlMaxAge: 60 * 60 * 24 * 365,
             }
           );
           thumbnailUrl = blob.url;
@@ -133,6 +147,15 @@ async function storePageAssets(
       return { ...page, imageUrl, thumbnailUrl };
     })
   );
+}
+
+/** Stores page image and thumbnail binaries and returns their permanent URLs. */
+export async function storeServerPageAssets(
+  editionId: string,
+  pages: NewspaperPage[]
+): Promise<NewspaperPage[]> {
+  const safeId = sanitizeId(editionId) || `uploaded-${Date.now()}`;
+  return storePageAssets(safeId, pages);
 }
 
 /**
@@ -149,11 +172,13 @@ async function saveEditionJson(edition: NewspaperEdition): Promise<void> {
         access: "public",
         allowOverwrite: true,
         contentType: "application/json",
+        cacheControlMaxAge: 60,
       }),
       put(`summaries/${safeId}.json`, JSON.stringify(summary), {
         access: "public",
         allowOverwrite: true,
         contentType: "application/json",
+        cacheControlMaxAge: 60,
       }),
     ]);
     return;

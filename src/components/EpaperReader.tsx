@@ -25,6 +25,7 @@ import {
   type NewspaperPage,
   type PublicationCategory,
   type ReaderHighlight,
+  type ServerStorageStatus,
 } from "@/data/epaper";
 import { encryptedFetchJson } from "@/lib/cryptoTransport";
 
@@ -36,21 +37,32 @@ const MYLIST_STORAGE_KEY = "epaper-mylist-v1";
 /** Keep encrypted upload chunks well under Vercel's 4.5MB serverless body limit. */
 const MAX_UPLOAD_CHUNK_BYTES = 1_800_000;
 
-function packPageChunks(pages: NewspaperPage[]): NewspaperPage[][] {
+function estimatePageBytes(page: NewspaperPage, includeImages: boolean): number {
+  const imageBytes = includeImages
+    ? (page.imageUrl?.length ?? 0) + (page.thumbnailUrl?.length ?? 0)
+    : 200;
+  return (
+    imageBytes +
+    (page.extractedText?.length ?? 0) +
+    (page.textBoxes?.length ?? 0) * 140
+  );
+}
+
+function packPageChunks(
+  pages: NewspaperPage[],
+  includeImages = true
+): NewspaperPage[][] {
   const chunks: NewspaperPage[][] = [];
   let current: NewspaperPage[] = [];
   let currentBytes = 0;
 
   for (const page of pages) {
-    const estBytes =
-      (page.imageUrl?.length ?? 0) +
-      (page.thumbnailUrl?.length ?? 0) +
-      (page.extractedText?.length ?? 0) +
-      (page.textBoxes?.length ?? 0) * 140;
+    const estBytes = estimatePageBytes(page, includeImages);
 
     if (
       current.length > 0 &&
-      (currentBytes + estBytes > MAX_UPLOAD_CHUNK_BYTES || current.length >= 3)
+      (currentBytes + estBytes > MAX_UPLOAD_CHUNK_BYTES ||
+        (includeImages && current.length >= 2))
     ) {
       chunks.push(current);
       current = [];
@@ -106,6 +118,8 @@ export function EpaperReader() {
   const [adminLoginOpen, setAdminLoginOpen] = useState<boolean>(false);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const [storageStatus, setStorageStatus] =
+    useState<ServerStorageStatus | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [selectedArticle, setSelectedArticle] =
     useState<NewspaperArticle | null>(null);
@@ -145,9 +159,15 @@ export function EpaperReader() {
   ) : null;
 
   useEffect(() => {
-    encryptedFetchJson<{ summaries?: EditionSummary[] }>("/api/editions")
+    encryptedFetchJson<{
+      summaries?: EditionSummary[];
+      storage?: ServerStorageStatus;
+    }>("/api/editions")
       .then(({ ok, data }) => {
         if (!ok) return;
+        if (data.storage) {
+          setStorageStatus(data.storage);
+        }
         const serverSummaries = data.summaries ?? [];
         if (serverSummaries.length > 0) {
           // Merge server + sample summaries, deduplicate by id.
@@ -164,12 +184,21 @@ export function EpaperReader() {
 
     fetch("/api/admin/session")
       .then((res) => (res.ok ? res.json() : { authenticated: false }))
-      .then((data: { authenticated?: boolean; username?: string }) => {
-        if (data.authenticated) {
-          setIsAdmin(true);
-          setAdminUsername(data.username ?? "admin");
+      .then(
+        (data: {
+          authenticated?: boolean;
+          username?: string;
+          storage?: ServerStorageStatus;
+        }) => {
+          if (data.storage) {
+            setStorageStatus(data.storage);
+          }
+          if (data.authenticated) {
+            setIsAdmin(true);
+            setAdminUsername(data.username ?? "admin");
+          }
         }
-      })
+      )
       .catch(() => {
         // Ignore session check failure.
       });
@@ -524,72 +553,158 @@ export function EpaperReader() {
       throw new Error("Admin authentication required");
     }
 
-    onUploadProgress?.("Creating issue record...");
-    const initRes = await encryptedFetchJson<{
-      edition?: NewspaperEdition;
-      error?: string;
-    }>("/api/editions", {
-      method: "POST",
-      body: { edition: { ...newEdition, pages: [] } },
-    });
+    // 1. Upload page binaries first in small concurrent pairs to avoid CDN overwrite races.
+    const assetInputPages = newEdition.pages.map((p) => ({
+      id: p.id,
+      pageNumber: p.pageNumber,
+      section: p.section,
+      label: p.label,
+      kind: p.kind,
+      imageUrl: p.imageUrl,
+      thumbnailUrl: p.thumbnailUrl,
+    }));
+    const assetChunks = packPageChunks(assetInputPages, true);
+    const assetUrlByPageNumber = new Map<
+      number,
+      { imageUrl?: string; thumbnailUrl?: string }
+    >();
 
-    if (!initRes.ok || !initRes.data.edition) {
-      throw new Error(
-        initRes.data?.error ||
-          "Could not initialize issue on server (check admin session)"
+    let assetsDone = 0;
+    const totalPages = newEdition.pages.length;
+
+    async function uploadAssetBatch(batch: NewspaperPage[]) {
+      let res = await encryptedFetchJson<{
+        pages?: NewspaperPage[];
+        error?: string;
+      }>("/api/editions/assets", {
+        method: "POST",
+        body: { editionId: newEdition.id, pages: batch },
+      });
+
+      if (!res.ok) {
+        res = await encryptedFetchJson<{
+          pages?: NewspaperPage[];
+          error?: string;
+        }>("/api/editions/assets", {
+          method: "POST",
+          body: { editionId: newEdition.id, pages: batch },
+        });
+      }
+
+      if (!res.ok || !res.data.pages) {
+        throw new Error(res.data?.error || "Failed uploading page images");
+      }
+
+      for (const saved of res.data.pages) {
+        assetUrlByPageNumber.set(saved.pageNumber, {
+          imageUrl: saved.imageUrl,
+          thumbnailUrl: saved.thumbnailUrl,
+        });
+      }
+      assetsDone += batch.length;
+      onUploadProgress?.(
+        `Uploaded page images ${Math.min(assetsDone, totalPages)} of ${totalPages}...`
       );
     }
 
-    const editionId = initRes.data.edition.id;
-    let storedEdition = initRes.data.edition;
-    const chunks = packPageChunks(newEdition.pages);
-    let uploadedCount = 0;
+    for (let i = 0; i < assetChunks.length; i += 2) {
+      const pair = assetChunks.slice(i, i + 2);
+      onUploadProgress?.(
+        `Uploading pages ${assetsDone + 1}–${Math.min(
+          assetsDone + pair.reduce((sum, b) => sum + b.length, 0),
+          totalPages
+        )} of ${totalPages}...`
+      );
+      await Promise.all(pair.map(uploadAssetBatch));
+    }
 
-    try {
-      for (const chunk of chunks) {
-        const fromPage = uploadedCount + 1;
-        const toPage = uploadedCount + chunk.length;
-        onUploadProgress?.(
-          `Uploading pages ${fromPage}–${toPage} of ${newEdition.pages.length}...`
+    const resolvedPages = newEdition.pages.map((p) => {
+      const urls = assetUrlByPageNumber.get(p.pageNumber);
+      return urls
+        ? { ...p, imageUrl: urls.imageUrl, thumbnailUrl: urls.thumbnailUrl }
+        : p;
+    });
+
+    const resolvedBytes = resolvedPages.reduce(
+      (sum, p) => sum + estimatePageBytes(p, false),
+      0
+    );
+
+    let storedEdition: NewspaperEdition;
+
+    if (resolvedBytes < MAX_UPLOAD_CHUNK_BYTES) {
+      onUploadProgress?.("Publishing issue...");
+      const saveRes = await encryptedFetchJson<{
+        edition?: NewspaperEdition;
+        error?: string;
+      }>("/api/editions", {
+        method: "POST",
+        body: { edition: { ...newEdition, pages: resolvedPages } },
+      });
+
+      if (!saveRes.ok || !saveRes.data.edition) {
+        throw new Error(
+          saveRes.data?.error ||
+            "Could not save issue to server (check admin session)"
         );
+      }
+      storedEdition = saveRes.data.edition;
+    } else {
+      onUploadProgress?.("Creating issue record...");
+      const initRes = await encryptedFetchJson<{
+        edition?: NewspaperEdition;
+        error?: string;
+      }>("/api/editions", {
+        method: "POST",
+        body: { edition: { ...newEdition, pages: [] } },
+      });
 
-        let chunkRes = await encryptedFetchJson<{
-          edition?: NewspaperEdition;
-          error?: string;
-        }>(`/api/editions/${encodeURIComponent(editionId)}/pages`, {
-          method: "POST",
-          body: { pages: chunk },
-        });
+      if (!initRes.ok || !initRes.data.edition) {
+        throw new Error(
+          initRes.data?.error ||
+            "Could not initialize issue on server (check admin session)"
+        );
+      }
 
-        // One automatic retry on transient failure before aborting.
-        if (!chunkRes.ok) {
-          chunkRes = await encryptedFetchJson<{
+      const editionId = initRes.data.edition.id;
+      storedEdition = initRes.data.edition;
+      const metaChunks = packPageChunks(resolvedPages, false);
+
+      try {
+        let metaCount = 0;
+        for (const chunk of metaChunks) {
+          const fromPage = metaCount + 1;
+          const toPage = metaCount + chunk.length;
+          onUploadProgress?.(
+            `Finalizing text index ${fromPage}–${toPage} of ${totalPages}...`
+          );
+
+          const chunkRes = await encryptedFetchJson<{
             edition?: NewspaperEdition;
             error?: string;
           }>(`/api/editions/${encodeURIComponent(editionId)}/pages`, {
             method: "POST",
             body: { pages: chunk },
           });
-        }
 
-        if (!chunkRes.ok || !chunkRes.data.edition) {
-          throw new Error(
-            chunkRes.data?.error ||
-              `Failed uploading pages ${fromPage}–${toPage}`
-          );
+          if (!chunkRes.ok || !chunkRes.data.edition) {
+            throw new Error(
+              chunkRes.data?.error ||
+                `Failed saving pages ${fromPage}–${toPage}`
+            );
+          }
+          storedEdition = chunkRes.data.edition;
+          metaCount = toPage;
         }
-
-        storedEdition = chunkRes.data.edition;
-        uploadedCount = toPage;
+      } catch (err) {
+        await encryptedFetchJson(
+          `/api/editions/${encodeURIComponent(editionId)}`,
+          { method: "DELETE" }
+        ).catch(() => null);
+        throw err instanceof Error
+          ? err
+          : new Error("Failed while finalizing edition pages");
       }
-    } catch (err) {
-      // Clean up incomplete server edition so readers never see partial uploads.
-      await encryptedFetchJson(`/api/editions/${encodeURIComponent(editionId)}`, {
-        method: "DELETE",
-      }).catch(() => null);
-      throw err instanceof Error
-        ? err
-        : new Error("Failed while uploading edition pages");
     }
 
     setLoadedEditions((prev) => [
@@ -832,6 +947,7 @@ export function EpaperReader() {
       <>
         <NewsstandHome
           summaries={summaries}
+          storageStatus={storageStatus}
           isAdmin={isAdmin}
           adminUsername={adminUsername}
           loadingEditionId={loadingEditionId}
@@ -860,6 +976,7 @@ export function EpaperReader() {
         {isAdmin && (
           <UploadEditionModal
             open={uploadOpen}
+            storageStatus={storageStatus}
             existingPublications={existingPublications}
             onClose={() => setUploadOpen(false)}
             onEditionCreated={handleEditionCreated}
@@ -1063,6 +1180,7 @@ export function EpaperReader() {
       {isAdmin && (
         <UploadEditionModal
           open={uploadOpen}
+          storageStatus={storageStatus}
           existingPublications={existingPublications}
           onClose={() => setUploadOpen(false)}
           onEditionCreated={handleEditionCreated}

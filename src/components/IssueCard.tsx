@@ -9,6 +9,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { ResilientImage } from "@/components/ResilientImage";
 import type { EditionSummary } from "@/data/epaper";
 
 interface IssueCardProps {
@@ -82,12 +83,13 @@ export const IssueCard = memo(function IssueCard({
           className="relative aspect-[3/4] w-full flex-1 overflow-hidden rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
         >
           {edition.coverThumbnailUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <ResilientImage
               src={edition.coverThumbnailUrl}
               alt={`${edition.publication} front page`}
               loading="lazy"
               decoding="async"
+              fallbackLabel={edition.publication}
+              fallbackClassName="h-full w-full"
               className="h-full w-full object-cover object-top transition-transform duration-300 [transition-timing-function:var(--ease-craft)] group-hover:scale-[1.03]"
             />
           ) : (

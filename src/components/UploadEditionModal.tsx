@@ -1,13 +1,14 @@
 "use client";
 
 import { FormEvent, useRef, useState } from "react";
-import { FileUp, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, FileUp, Plus, Trash2, X } from "lucide-react";
 import {
   PUBLICATION_CATEGORIES,
   SUGGESTED_MAGAZINES,
   SUGGESTED_PUBLICATIONS,
   type NewspaperEdition,
   type PublicationCategory,
+  type ServerStorageStatus,
 } from "@/data/epaper";
 import { loadImagePages, loadPdfPages } from "@/lib/pdfLoader";
 import { useModalBehavior } from "@/lib/useModalBehavior";
@@ -23,6 +24,7 @@ type FormatKind = "newspaper" | "magazine";
 
 interface UploadEditionModalProps {
   open: boolean;
+  storageStatus?: ServerStorageStatus | null;
   existingPublications?: Array<{
     name: string;
     category: PublicationCategory;
@@ -56,6 +58,7 @@ function getTodayIsoLocal(): string {
 /** Admin modal for publishing a Newspaper or Magazine issue with custom names and section mapping. */
 export function UploadEditionModal({
   open,
+  storageStatus,
   existingPublications = [],
   onClose,
   onEditionCreated,
@@ -68,7 +71,7 @@ export function UploadEditionModal({
     useState<PublicationCategory>("National Dailies");
   const [editionName, setEditionName] = useState("Morning Edition");
   const [issueDate, setIssueDate] = useState(getTodayIsoLocal);
-  const [sectionLabel, setSectionLabel] = useState("Front Page");
+  const [sectionLabel, setSectionLabel] = useState("General");
   const [sectionRules, setSectionRules] = useState<SectionRangeRule[]>(
     NEWSPAPER_DEFAULT_RULES
   );
@@ -91,13 +94,13 @@ export function UploadEditionModal({
       setPublication("The Economist");
       setCategory("Magazines");
       setEditionName("December 2026");
-      setSectionLabel("Features");
+      setSectionLabel("Articles");
       setSectionRules(MAGAZINE_DEFAULT_RULES);
     } else {
       setPublication("The Hindu");
       setCategory("National Dailies");
       setEditionName("Morning Edition");
-      setSectionLabel("Front Page");
+      setSectionLabel("General");
       setSectionRules(NEWSPAPER_DEFAULT_RULES);
     }
   }
@@ -211,7 +214,7 @@ export function UploadEditionModal({
       }}
       className="animate-fade-in fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
     >
-      <div className="animate-scale-up max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.4)]">
+      <div className="animate-scale-up subtle-scrollbar max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-[16px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.4)]">
         <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-4">
           <h2
             id="upload-modal-title"
@@ -229,6 +232,33 @@ export function UploadEditionModal({
             <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
+
+        {storageStatus && !storageStatus.persistent && (
+          <div
+            role="status"
+            className="mt-4 flex items-start gap-2.5 rounded-[10px] border border-amber-500/40 bg-amber-500/10 p-3 text-[12px] leading-5 text-amber-300"
+          >
+            <AlertTriangle
+              size={16}
+              strokeWidth={1.5}
+              aria-hidden="true"
+              className="mt-0.5 shrink-0 text-amber-400"
+            />
+            <div>
+              <span className="font-medium text-amber-200">
+                Vercel Blob storage not connected:
+              </span>{" "}
+              This deployment is falling back to temporary{" "}
+              <code className="rounded bg-black/30 px-1 font-mono">/tmp</code>{" "}
+              storage, so page images may return 404 across serverless
+              instances or reset on redeploy. Connect a Blob Store (
+              <code className="rounded bg-black/30 px-1 font-mono">
+                BLOB_READ_WRITE_TOKEN
+              </code>
+              ) in Vercel Dashboard → Storage, then redeploy.
+            </div>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="inline-flex rounded-[8px] border border-[var(--hairline)] bg-[var(--bg-page)] p-1">

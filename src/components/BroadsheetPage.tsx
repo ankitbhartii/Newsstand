@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { ResilientImage } from "@/components/ResilientImage";
 import {
   DEFAULT_PUBLICATION_NAME,
   normalizeLookupToken,
@@ -15,6 +16,7 @@ interface BroadsheetPageProps {
   publicationName: string;
   editionName: string;
   date: string;
+  spreadMode?: boolean;
   selectedArticleId: string | null;
   activeLookupWord: string | null;
   highlights: ReaderHighlight[];
@@ -37,6 +39,7 @@ export function BroadsheetPage({
   publicationName,
   editionName,
   date,
+  spreadMode = false,
   selectedArticleId,
   activeLookupWord,
   highlights,
@@ -68,21 +71,28 @@ export function BroadsheetPage({
     }
   }
 
+  const widthClass = spreadMode
+    ? "w-[min(560px,42vw)]"
+    : "w-[min(780px,calc(100vw-2rem))] md:w-[780px]";
+
   if (page.kind === "uploaded" && page.imageUrl) {
     const textBoxes = page.textBoxes ?? [];
 
     return (
       <div
         onMouseUp={handleSelectionLookup}
-        className="relative w-[min(780px,calc(100vw-2rem))] overflow-hidden rounded-[4px] border border-[var(--hairline-strong)] bg-white shadow-[0_8px_24px_rgba(31,27,22,0.08)] md:w-[780px]"
+        className={`relative ${widthClass} overflow-hidden rounded-[4px] border border-[var(--hairline-strong)] bg-white shadow-[0_8px_24px_rgba(31,27,22,0.08)]`}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <ResilientImage
           src={page.imageUrl}
+          fallbackSrc={page.thumbnailUrl}
           alt={`${editionName} page ${page.pageNumber}`}
           draggable={false}
           loading="eager"
           decoding="async"
+          allowRetryButton
+          fallbackLabel={`Page ${page.pageNumber} image unavailable — retry or reconnect Blob storage`}
+          fallbackClassName="aspect-[3/4] w-full"
           className="block h-auto w-full select-none"
         />
 
@@ -155,7 +165,9 @@ export function BroadsheetPage({
   const articles = page.articles ?? [];
 
   return (
-    <article className="w-[min(780px,calc(100vw-2rem))] rounded-[4px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-5 text-[var(--text-primary)] shadow-[0_8px_24px_rgba(31,27,22,0.08)] sm:p-8 md:w-[780px]">
+    <article
+      className={`${widthClass} rounded-[4px] border border-[var(--hairline-strong)] bg-[var(--bg-card)] p-5 text-[var(--text-primary)] shadow-[0_8px_24px_rgba(31,27,22,0.08)] sm:p-8`}
+    >
       {page.pageNumber === 1 ? (
         <header className="border-b-2 border-[var(--text-primary)] pb-4">
           <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--text-muted)]">

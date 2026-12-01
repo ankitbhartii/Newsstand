@@ -63,7 +63,7 @@ export function HighlightsDrawer({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="subtle-scrollbar flex-1 overflow-y-auto p-3">
         {issueHighlights.length === 0 ? (
           <p className="p-2 text-[13px] leading-5 text-[var(--text-muted)]">
             Click any word in the newspaper to highlight it or attach a margin

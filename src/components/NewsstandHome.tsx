@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   BookOpen,
   Calendar,
   Check,
@@ -18,16 +19,19 @@ import {
 import { IssueCard } from "@/components/IssueCard";
 import { IssueDetailModal } from "@/components/IssueDetailModal";
 import { NewsstandRow } from "@/components/NewsstandRow";
+import { ResilientImage } from "@/components/ResilientImage";
 import {
   PUBLICATION_CATEGORIES,
   type EditionSummary,
   type PublicationCategory,
+  type ServerStorageStatus,
 } from "@/data/epaper";
 
 type NavSection = "home" | "newspapers" | "magazines" | "mylist" | "archive";
 
 interface NewsstandHomeProps {
   summaries: EditionSummary[];
+  storageStatus?: ServerStorageStatus | null;
   isAdmin: boolean;
   adminUsername: string | null;
   loadingEditionId: string | null;
@@ -48,6 +52,7 @@ interface NewsstandHomeProps {
  */
 export function NewsstandHome({
   summaries,
+  storageStatus,
   isAdmin,
   adminUsername,
   loadingEditionId,
@@ -455,6 +460,26 @@ export function NewsstandHome({
       </header>
 
       <main className="flex-1 pb-16">
+        {isAdmin && storageStatus && !storageStatus.persistent && (
+          <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-[12px] text-amber-200 sm:px-8">
+            <div className="mx-auto flex max-w-[1440px] items-center gap-2">
+              <AlertTriangle
+                size={15}
+                strokeWidth={1.5}
+                aria-hidden="true"
+                className="shrink-0 text-amber-400"
+              />
+              <span>
+                <strong>Vercel Blob not connected:</strong> Uploads currently
+                use ephemeral <code className="font-mono">/tmp</code> storage,
+                which causes 404 images across serverless containers and resets
+                on redeploy. Connect a Vercel Blob Store (
+                <code className="font-mono">BLOB_READ_WRITE_TOKEN</code>) in
+                Vercel → Storage, then redeploy.
+              </span>
+            </div>
+          </div>
+        )}
         {!isFiltering && featuredEdition && (
           <section
             onMouseEnter={() => setBillboardPaused(true)}
@@ -620,12 +645,13 @@ export function NewsstandHome({
                   className="group relative aspect-[3/4] w-[260px] overflow-hidden rounded-[12px] border border-white/15 bg-[#19191b] text-left shadow-[0_24px_48px_rgba(0,0,0,0.55)] transition-transform duration-300 [transition-timing-function:var(--ease-craft)] hover:scale-[1.02] sm:w-[300px]"
                 >
                   {featuredEdition.coverThumbnailUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
+                    <ResilientImage
                       src={featuredEdition.coverThumbnailUrl}
                       alt={`${featuredEdition.publication} cover`}
                       loading="eager"
                       decoding="async"
+                      fallbackLabel={featuredEdition.publication}
+                      fallbackClassName="h-full w-full"
                       className="h-full w-full object-cover object-top"
                     />
                   ) : (
