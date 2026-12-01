@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Columns2,
   Download,
+  FileText,
   Highlighter,
   Maximize2,
   Minimize2,
@@ -24,7 +25,7 @@ import {
 } from "lucide-react";
 import type { NewspaperEdition } from "@/data/epaper";
 
-export type ViewMode = "page" | "article";
+export type ViewMode = "page" | "adobe" | "article";
 
 interface ReaderToolbarProps {
   editions: NewspaperEdition[];
@@ -35,7 +36,9 @@ interface ReaderToolbarProps {
   sections: string[];
   activeSection: string;
   zoom: number;
+  maxZoom?: number;
   viewMode: ViewMode;
+  hasPdfUrl?: boolean;
   spreadMode: boolean;
   sidebarOpen: boolean;
   searchOpen: boolean;
@@ -77,7 +80,9 @@ export function ReaderToolbar({
   sections,
   activeSection,
   zoom,
+  maxZoom = 225,
   viewMode,
+  hasPdfUrl = false,
   spreadMode,
   sidebarOpen,
   searchOpen,
@@ -246,7 +251,7 @@ export function ReaderToolbar({
             <button
               type="button"
               onClick={onZoomIn}
-              disabled={zoom >= 225}
+              disabled={zoom >= maxZoom}
               aria-label="Zoom in"
               className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-[var(--text-secondary)] transition-[color,background-color] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
@@ -281,6 +286,22 @@ export function ReaderToolbar({
               <Newspaper size={14} strokeWidth={1.5} aria-hidden="true" />
               <span className="hidden sm:inline">Page</span>
             </button>
+            {hasPdfUrl && (
+              <button
+                type="button"
+                onClick={() => onChangeViewMode("adobe")}
+                aria-pressed={viewMode === "adobe"}
+                title="Open in official Adobe PDF Embed Reader"
+                className={`inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2 text-[12px] font-medium transition-[background-color,color] duration-150 ${
+                  viewMode === "adobe"
+                    ? "bg-[var(--bg-card)] text-[var(--accent)] shadow-[var(--shadow-card)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <FileText size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span className="hidden sm:inline">Adobe PDF</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onChangeViewMode("article")}

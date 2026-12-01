@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { upload as uploadToVercelBlob } from "@vercel/blob/client";
 import { AdminLoginModal } from "@/components/AdminLoginModal";
+import { AdobePdfViewer } from "@/components/AdobePdfViewer";
 import { ArticleView } from "@/components/ArticleView";
 import { EditEditionModal } from "@/components/EditEditionModal";
 import { HighlightsDrawer } from "@/components/HighlightsDrawer";
@@ -10,7 +12,10 @@ import { NewsstandHome } from "@/components/NewsstandHome";
 import { PageCanvas } from "@/components/PageCanvas";
 import { ReaderToolbar, type ViewMode } from "@/components/ReaderToolbar";
 import { ThumbnailRail } from "@/components/ThumbnailRail";
-import { UploadEditionModal } from "@/components/UploadEditionModal";
+import {
+  UploadEditionModal,
+  type PreparedUploadSubmission,
+} from "@/components/UploadEditionModal";
 import {
   WordLookupPopover,
   type WordSelectionTarget,
@@ -28,6 +33,7 @@ import {
   type ServerStorageStatus,
 } from "@/data/epaper";
 import { encryptedFetchJson } from "@/lib/cryptoTransport";
+import { getCachedPdfDocument } from "@/lib/pdfClientCache";
 
 const HIGHLIGHTS_STORAGE_KEY = "epaper-reader-highlights-v1";
 const PROGRESS_STORAGE_KEY = "epaper-reading-progress-v1";
@@ -366,13 +372,18 @@ export function EpaperReader() {
     setPan({ x: 0, y: 0 });
   }, [activeEditionId, pages.length, recordPageProgress]);
 
-  const handleZoomChange = useCallback((nextZoom: number) => {
-    const clamped = Math.max(75, Math.min(225, nextZoom));
-    setZoom(clamped);
-    if (clamped <= 100) {
-      setPan({ x: 0, y: 0 });
-    }
-  }, []);
+  const maxZoom = activeEdition.pdfUrl ? 400 : 225;
+
+  const handleZoomChange = useCallback(
+    (nextZoom: number) => {
+      const clamped = Math.max(75, Math.min(maxZoom, nextZoom));
+      setZoom(clamped);
+      if (clamped <= 100) {
+        setPan({ x: 0, y: 0 });
+      }
+    },
+    [maxZoom]
+  );
 
   useEffect(() => {
     if (screen !== "reader") return;
@@ -398,7 +409,7 @@ export function EpaperReader() {
       } else if (event.key === "ArrowRight") {
         handleNextPage();
       } else if (event.key === "=" || event.key === "+") {
-        setZoom((z) => Math.min(225, z + 25));
+        setZoom((z) => Math.min(maxZoom, z + 25));
       } else if (event.key === "-") {
         setZoom((z) => {
           const next = Math.max(75, z - 25);
@@ -413,7 +424,7 @@ export function EpaperReader() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleNextPage, handlePrevPage, screen]);
+  }, [handleNextPage, handlePrevPage, maxZoom, screen]);
 
   const selectEditionRef = useRef<(id: string, pushHistory?: boolean) => void>(
     () => {}
@@ -443,9 +454,21 @@ export function EpaperReader() {
     };
   }, []);
 
-  // Preload previous and next pages so page turns feel instantaneous.
+  // Preload previous and next pages (vector PDF pages or bitmap URLs) for instant turns.
   useEffect(() => {
     if (screen !== "reader") return;
+    if (activeEdition.pdfUrl) {
+      getCachedPdfDocument(activeEdition.pdfUrl)
+        .then((doc) => {
+          const nextNum = currentPageIndex + 2;
+          if (nextNum <= doc.numPages) {
+            void doc.getPage(nextNum).catch(() => null);
+          }
+        })
+        .catch(() => null);
+      return;
+    }
+
     const neighbors = [
       pages[currentPageIndex + 1]?.imageUrl,
       pages[currentPageIndex - 1]?.imageUrl,
@@ -456,7 +479,7 @@ export function EpaperReader() {
         img.src = url;
       }
     }
-  }, [screen, currentPageIndex, pages]);
+  }, [screen, currentPageIndex, pages, activeEdition.pdfUrl]);
 
   async function handleSelectEdition(editionId: string, pushHistory = true) {
     let targetEdition = loadedEditions.find((ed) => ed.id === editionId);
@@ -545,90 +568,147 @@ export function EpaperReader() {
     setViewMode("article");
   }
 
+  async function uploadBinaryAsset(
+    editionId: string,
+    fileName: string,
+    blobOrFile: Blob,
+    onProgress?: (pct: number) => void
+  ): Promise<string> {
+    if (storageStatus?.provider === "vercel-blob") {
+      const result = await uploadToVercelBlob(
+        `assets/${editionId}/${fileName}`,
+        blobOrFile,
+        {
+          access: "public",
+          handleUploadUrl: "/api/editions/blob-upload",
+          multipart: blobOrFile.size > 4_000_000,
+          onUploadProgress: onProgress
+            ? (evt) => onProgress(Math.round(evt.percentage))
+            : undefined,
+        }
+      );
+      return result.url;
+    }
+
+    const formData = new FormData();
+    formData.append("editionId", editionId);
+    formData.append("fileName", fileName);
+    formData.append("file", blobOrFile, fileName);
+
+    const res = await fetch("/api/editions/binary", {
+      method: "POST",
+      body: formData,
+    });
+    const text = await res.text();
+    let json: { url?: string; error?: string } = {};
+    try {
+      json = JSON.parse(text) as { url?: string; error?: string };
+    } catch {
+      throw new Error(`HTTP ${res.status}: ${text.slice(0, 120)}`);
+    }
+    if (!res.ok || !json.url) {
+      throw new Error(json.error || `Failed uploading ${fileName}`);
+    }
+    return json.url;
+  }
+
   async function handleEditionCreated(
-    newEdition: NewspaperEdition,
+    payload: PreparedUploadSubmission,
     onUploadProgress?: (message: string) => void
   ) {
     if (!isAdmin) {
       throw new Error("Admin authentication required");
     }
 
-    // 1. Upload page binaries first in small concurrent pairs to avoid CDN overwrite races.
-    const assetInputPages = newEdition.pages.map((p) => ({
-      id: p.id,
-      pageNumber: p.pageNumber,
-      section: p.section,
-      label: p.label,
-      kind: p.kind,
-      imageUrl: p.imageUrl,
-      thumbnailUrl: p.thumbnailUrl,
-    }));
-    const assetChunks = packPageChunks(assetInputPages, true);
-    const assetUrlByPageNumber = new Map<
-      number,
-      { imageUrl?: string; thumbnailUrl?: string }
-    >();
+    const { edition: newEdition, pdfFile, thumbnailBlobs, imageAssets } = payload;
+    const resolvedPages: NewspaperPage[] = [...newEdition.pages];
+    let pdfUrl = newEdition.pdfUrl;
 
-    let assetsDone = 0;
-    const totalPages = newEdition.pages.length;
-
-    async function uploadAssetBatch(batch: NewspaperPage[]) {
-      let res = await encryptedFetchJson<{
-        pages?: NewspaperPage[];
-        error?: string;
-      }>("/api/editions/assets", {
-        method: "POST",
-        body: { editionId: newEdition.id, pages: batch },
-      });
-
-      if (!res.ok) {
-        res = await encryptedFetchJson<{
-          pages?: NewspaperPage[];
-          error?: string;
-        }>("/api/editions/assets", {
-          method: "POST",
-          body: { editionId: newEdition.id, pages: batch },
-        });
-      }
-
-      if (!res.ok || !res.data.pages) {
-        throw new Error(res.data?.error || "Failed uploading page images");
-      }
-
-      for (const saved of res.data.pages) {
-        assetUrlByPageNumber.set(saved.pageNumber, {
-          imageUrl: saved.imageUrl,
-          thumbnailUrl: saved.thumbnailUrl,
-        });
-      }
-      assetsDone += batch.length;
-      onUploadProgress?.(
-        `Uploaded page images ${Math.min(assetsDone, totalPages)} of ${totalPages}...`
+    if (pdfFile) {
+      onUploadProgress?.("Uploading PDF file...");
+      pdfUrl = await uploadBinaryAsset(
+        newEdition.id,
+        "source.pdf",
+        pdfFile,
+        (pct) => onUploadProgress?.(`Uploading PDF (${pct}%)...`)
       );
     }
 
-    for (let i = 0; i < assetChunks.length; i += 2) {
-      const pair = assetChunks.slice(i, i + 2);
-      onUploadProgress?.(
-        `Uploading pages ${assetsDone + 1}–${Math.min(
-          assetsDone + pair.reduce((sum, b) => sum + b.length, 0),
-          totalPages
-        )} of ${totalPages}...`
-      );
-      await Promise.all(pair.map(uploadAssetBatch));
+    if (thumbnailBlobs && thumbnailBlobs.length > 0) {
+      const thumbUrlByPage = new Map<number, string>();
+      for (let i = 0; i < thumbnailBlobs.length; i += 4) {
+        const batch = thumbnailBlobs.slice(i, i + 4);
+        onUploadProgress?.(
+          `Uploading thumbnails ${Math.min(i + batch.length, thumbnailBlobs.length)} of ${thumbnailBlobs.length}...`
+        );
+        await Promise.all(
+          batch.map(async (item) => {
+            const url = await uploadBinaryAsset(
+              newEdition.id,
+              `thumb-${item.pageNumber}.webp`,
+              item.blob
+            );
+            thumbUrlByPage.set(item.pageNumber, url);
+          })
+        );
+      }
+      for (let i = 0; i < resolvedPages.length; i++) {
+        const url = thumbUrlByPage.get(resolvedPages[i].pageNumber);
+        if (url) resolvedPages[i] = { ...resolvedPages[i], thumbnailUrl: url };
+      }
     }
 
-    const resolvedPages = newEdition.pages.map((p) => {
-      const urls = assetUrlByPageNumber.get(p.pageNumber);
-      return urls
-        ? { ...p, imageUrl: urls.imageUrl, thumbnailUrl: urls.thumbnailUrl }
-        : p;
-    });
+    if (imageAssets && imageAssets.length > 0) {
+      const urlsByPage = new Map<
+        number,
+        { imageUrl: string; thumbnailUrl: string }
+      >();
+      for (let i = 0; i < imageAssets.length; i += 2) {
+        const batch = imageAssets.slice(i, i + 2);
+        onUploadProgress?.(
+          `Uploading pages ${i + 1}–${Math.min(i + batch.length, imageAssets.length)} of ${imageAssets.length}...`
+        );
+        await Promise.all(
+          batch.map(async (item) => {
+            const [imageUrl, thumbnailUrl] = await Promise.all([
+              uploadBinaryAsset(
+                newEdition.id,
+                `page-${item.pageNumber}.webp`,
+                item.imageBlob
+              ),
+              uploadBinaryAsset(
+                newEdition.id,
+                `thumb-${item.pageNumber}.webp`,
+                item.thumbnailBlob
+              ),
+            ]);
+            urlsByPage.set(item.pageNumber, { imageUrl, thumbnailUrl });
+          })
+        );
+      }
+      for (let i = 0; i < resolvedPages.length; i++) {
+        const urls = urlsByPage.get(resolvedPages[i].pageNumber);
+        if (urls) {
+          resolvedPages[i] = {
+            ...resolvedPages[i],
+            imageUrl: urls.imageUrl,
+            thumbnailUrl: urls.thumbnailUrl,
+          };
+        }
+      }
+    }
 
+    const totalPages = resolvedPages.length;
     const resolvedBytes = resolvedPages.reduce(
       (sum, p) => sum + estimatePageBytes(p, false),
       0
     );
+
+    const editionToSave: NewspaperEdition = {
+      ...newEdition,
+      pdfUrl,
+      pages: resolvedPages,
+    };
 
     let storedEdition: NewspaperEdition;
 
@@ -639,7 +719,7 @@ export function EpaperReader() {
         error?: string;
       }>("/api/editions", {
         method: "POST",
-        body: { edition: { ...newEdition, pages: resolvedPages } },
+        body: { edition: editionToSave },
       });
 
       if (!saveRes.ok || !saveRes.data.edition) {
@@ -656,7 +736,7 @@ export function EpaperReader() {
         error?: string;
       }>("/api/editions", {
         method: "POST",
-        body: { edition: { ...newEdition, pages: [] } },
+        body: { edition: { ...editionToSave, pages: [] } },
       });
 
       if (!initRes.ok || !initRes.data.edition) {
@@ -676,7 +756,7 @@ export function EpaperReader() {
           const fromPage = metaCount + 1;
           const toPage = metaCount + chunk.length;
           onUploadProgress?.(
-            `Finalizing text index ${fromPage}–${toPage} of ${totalPages}...`
+            `Finalizing search index ${fromPage}–${toPage} of ${totalPages}...`
           );
 
           const chunkRes = await encryptedFetchJson<{
@@ -877,6 +957,17 @@ export function EpaperReader() {
   }
 
   function handleDownloadPage() {
+    if (activeEdition.pdfUrl) {
+      const link = document.createElement("a");
+      link.href = activeEdition.pdfUrl;
+      link.target = "_blank";
+      link.download = `${activeEdition.publication
+        .toLowerCase()
+        .replace(/\s+/g, "-")}-${selectedDate}.pdf`;
+      link.click();
+      return;
+    }
+
     if (currentPage?.kind === "uploaded" && currentPage.imageUrl) {
       const link = document.createElement("a");
       link.href = currentPage.imageUrl;
@@ -1009,7 +1100,9 @@ export function EpaperReader() {
         sections={sections}
         activeSection={currentPage?.section ?? sections[0] ?? ""}
         zoom={zoom}
+        maxZoom={maxZoom}
         viewMode={viewMode}
+        hasPdfUrl={Boolean(activeEdition.pdfUrl)}
         spreadMode={spreadMode}
         sidebarOpen={sidebarOpen}
         searchOpen={searchOpen}
@@ -1109,9 +1202,16 @@ export function EpaperReader() {
           onCloseMobile={() => setSidebarOpen(false)}
         />
 
-        {viewMode === "page" ? (
+        {viewMode === "adobe" && activeEdition.pdfUrl ? (
+          <AdobePdfViewer
+            pdfUrl={activeEdition.pdfUrl}
+            fileName={`${activeEdition.publication} - ${activeEdition.date}.pdf`}
+            onBackToVector={() => setViewMode("page")}
+          />
+        ) : viewMode === "page" ? (
           <PageCanvas
             pages={pages}
+            pdfUrl={activeEdition.pdfUrl}
             currentPageIndex={currentPageIndex}
             publicationName={activeEdition.publication}
             editionName={activeEdition.name}

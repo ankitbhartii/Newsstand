@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { BroadsheetPage } from "@/components/BroadsheetPage";
+import { PdfVectorPage } from "@/components/PdfVectorPage";
 import type { WordSelectionTarget } from "@/components/WordLookupPopover";
 import type {
   NewspaperArticle,
@@ -12,6 +13,7 @@ import type {
 
 interface PageCanvasProps {
   pages: NewspaperPage[];
+  pdfUrl?: string;
   currentPageIndex: number;
   publicationName: string;
   editionName: string;
@@ -41,12 +43,12 @@ interface ClipRect {
 }
 
 /**
- * Zoomable, pannable reading viewport with single/spread views, zoom-aware
- * region clipping (with CORS fallback), Ctrl+Wheel / double-click zoom, and
- * mobile swipe + pinch-to-zoom touch gestures.
+ * Zoomable, pannable reading viewport supporting Adobe-style HiDPI vector PDF pages,
+ * single/spread views, zoom-aware PNG region clipping, and mobile touch gestures.
  */
 export function PageCanvas({
   pages,
+  pdfUrl,
   currentPageIndex,
   publicationName,
   editionName,
@@ -72,8 +74,14 @@ export function PageCanvas({
   const [clipRect, setClipRect] = useState<ClipRect | null>(null);
   const [clipToast, setClipToast] = useState<string | null>(null);
 
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const primaryWrapperRef = useRef<HTMLDivElement>(null);
-  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
+  const dragOrigin = useRef<{
+    x: number;
+    y: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
   const touchSwipeStart = useRef<{ x: number; y: number } | null>(null);
   const pinchStartDistance = useRef<number | null>(null);
   const pinchStartZoom = useRef<number>(zoom);
@@ -84,10 +92,9 @@ export function PageCanvas({
       ? pages[currentPageIndex + 1]
       : null;
 
-  /**
-   * Maps pointer coordinates into unscaled layout pixels of `primaryWrapperRef`
-   * so clip selection stays pixel-accurate at any zoom level.
-   */
+  const isVectorPdf = Boolean(pdfUrl && primaryPage?.kind === "uploaded");
+  const maxZoom = isVectorPdf ? 400 : 225;
+
   function getUnscaledPointerPoint(event: React.PointerEvent<HTMLDivElement>) {
     const el = primaryWrapperRef.current;
     if (!el) return null;
@@ -122,10 +129,22 @@ export function PageCanvas({
 
     if (zoom <= 100) return;
     if ((event.target as HTMLElement).closest("button, [role='button']")) return;
+    // Allow text selection inside vector PDF text layer unless dragging empty canvas or holding Shift.
+    if (
+      isVectorPdf &&
+      (event.target as HTMLElement).closest(".textLayer") &&
+      !event.shiftKey
+    ) {
+      return;
+    }
+
     setDragging(true);
     dragOrigin.current = {
       x: event.clientX - pan.x,
       y: event.clientY - pan.y,
+      scrollLeft:
+        (scrollerRef.current?.scrollLeft ?? 0) + event.clientX,
+      scrollTop: (scrollerRef.current?.scrollTop ?? 0) + event.clientY,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -142,10 +161,17 @@ export function PageCanvas({
     }
 
     if (!dragging || !dragOrigin.current) return;
-    onPanChange({
-      x: event.clientX - dragOrigin.current.x,
-      y: event.clientY - dragOrigin.current.y,
-    });
+    if (isVectorPdf && scrollerRef.current) {
+      scrollerRef.current.scrollLeft =
+        dragOrigin.current.scrollLeft - event.clientX;
+      scrollerRef.current.scrollTop =
+        dragOrigin.current.scrollTop - event.clientY;
+    } else {
+      onPanChange({
+        x: event.clientX - dragOrigin.current.x,
+        y: event.clientY - dragOrigin.current.y,
+      });
+    }
   }
 
   function notifyClipToast(message: string) {
@@ -164,14 +190,46 @@ export function PageCanvas({
 
     if (width < 20 || height < 20) return;
 
-    const img = el.querySelector("img");
-    if (!img || !img.complete || img.naturalWidth === 0) {
+    const sourceCanvas = el.querySelector("canvas");
+    const sourceImg = el.querySelector("img");
+
+    if (sourceCanvas && sourceCanvas.width > 0) {
+      const scaleX = sourceCanvas.width / Math.max(1, el.offsetWidth);
+      const scaleY = sourceCanvas.height / Math.max(1, el.offsetHeight);
+      const outCanvas = document.createElement("canvas");
+      outCanvas.width = Math.max(1, Math.round(width * scaleX));
+      outCanvas.height = Math.max(1, Math.round(height * scaleY));
+      const ctx = outCanvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(
+          sourceCanvas,
+          left * scaleX,
+          top * scaleY,
+          width * scaleX,
+          height * scaleY,
+          0,
+          0,
+          outCanvas.width,
+          outCanvas.height
+        );
+        const link = document.createElement("a");
+        link.href = outCanvas.toDataURL("image/png");
+        link.download = `${publicationName
+          .toLowerCase()
+          .replace(/\s+/g, "-")}-p${primaryPage.pageNumber}-clip.png`;
+        link.click();
+        notifyClipToast("Vector clipping downloaded");
+      }
+      return;
+    }
+
+    if (!sourceImg || !sourceImg.complete || sourceImg.naturalWidth === 0) {
       notifyClipToast("Clipping works on uploaded PDF/image pages");
       return;
     }
 
-    const scaleX = img.naturalWidth / Math.max(1, el.offsetWidth);
-    const scaleY = img.naturalHeight / Math.max(1, el.offsetHeight);
+    const scaleX = sourceImg.naturalWidth / Math.max(1, el.offsetWidth);
+    const scaleY = sourceImg.naturalHeight / Math.max(1, el.offsetHeight);
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scaleX));
     canvas.height = Math.max(1, Math.round(height * scaleY));
@@ -186,7 +244,7 @@ export function PageCanvas({
     let dataUrl = "";
     try {
       ctx.drawImage(
-        img,
+        sourceImg,
         cropX,
         cropY,
         cropW,
@@ -198,9 +256,8 @@ export function PageCanvas({
       );
       dataUrl = canvas.toDataURL("image/png");
     } catch {
-      // Fallback via CORS blob fetch if cross-origin canvas export is tainted.
       try {
-        const res = await fetch(img.src, { mode: "cors" });
+        const res = await fetch(sourceImg.src, { mode: "cors" });
         const blob = await res.blob();
         const bitmap = await createImageBitmap(blob);
         try {
@@ -251,7 +308,7 @@ export function PageCanvas({
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     const delta = event.deltaY < 0 ? 15 : -15;
-    onZoomChange(Math.max(75, Math.min(225, zoom + delta)));
+    onZoomChange(Math.max(75, Math.min(maxZoom, zoom + delta)));
   }
 
   function handleDoubleClick(event: React.MouseEvent<HTMLDivElement>) {
@@ -289,7 +346,7 @@ export function PageCanvas({
       const ratio = dist / pinchStartDistance.current;
       const nextZoom = Math.max(
         75,
-        Math.min(225, Math.round((pinchStartZoom.current * ratio) / 5) * 5)
+        Math.min(maxZoom, Math.round((pinchStartZoom.current * ratio) / 5) * 5)
       );
       onZoomChange(nextZoom);
     }
@@ -321,7 +378,7 @@ export function PageCanvas({
     return null;
   }
 
-  const scale = zoom / 100;
+  const cssScale = isVectorPdf ? 1 : zoom / 100;
   const clipBoxStyle = clipRect
     ? {
         left: `${Math.min(clipRect.startX, clipRect.endX)}px`,
@@ -344,6 +401,7 @@ export function PageCanvas({
       </button>
 
       <div
+        ref={scrollerRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -357,7 +415,7 @@ export function PageCanvas({
         className={`subtle-scrollbar relative flex-1 overflow-auto bg-[var(--bg-raised)] p-4 sm:p-8 ${
           clipMode
             ? "cursor-crosshair select-none"
-            : zoom > 100
+            : !isVectorPdf && zoom > 100
               ? dragging
                 ? "cursor-grabbing"
                 : "cursor-grab"
@@ -382,33 +440,49 @@ export function PageCanvas({
 
         <div className="mx-auto flex min-h-full w-fit items-start justify-center pb-8">
           <div
-            style={{
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
-              transformOrigin: "top center",
-            }}
-            className={`flex items-start gap-6 will-change-transform ${
-              dragging || isPinching
-                ? ""
-                : "transition-transform duration-150 [transition-timing-function:var(--ease-craft)]"
+            style={
+              isVectorPdf
+                ? undefined
+                : {
+                    transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${cssScale})`,
+                    transformOrigin: "top center",
+                  }
+            }
+            className={`flex items-start gap-6 ${
+              !isVectorPdf
+                ? dragging || isPinching
+                  ? "will-change-transform"
+                  : "will-change-transform transition-transform duration-150 [transition-timing-function:var(--ease-craft)]"
+                : ""
             }`}
           >
             <div ref={primaryWrapperRef} className="relative">
-              <BroadsheetPage
-                page={primaryPage}
-                publicationName={publicationName}
-                editionName={editionName}
-                date={date}
-                spreadMode={Boolean(secondaryPage)}
-                selectedArticleId={selectedArticleId}
-                activeLookupWord={
-                  activeLookupPageId === primaryPage.id
-                    ? activeLookupWord
-                    : null
-                }
-                highlights={highlights}
-                onSelectArticle={onSelectArticle}
-                onLookupWord={onLookupWord}
-              />
+              {isVectorPdf && pdfUrl ? (
+                <PdfVectorPage
+                  pdfUrl={pdfUrl}
+                  page={primaryPage}
+                  spreadMode={Boolean(secondaryPage)}
+                  zoom={zoom}
+                  onLookupWord={onLookupWord}
+                />
+              ) : (
+                <BroadsheetPage
+                  page={primaryPage}
+                  publicationName={publicationName}
+                  editionName={editionName}
+                  date={date}
+                  spreadMode={Boolean(secondaryPage)}
+                  selectedArticleId={selectedArticleId}
+                  activeLookupWord={
+                    activeLookupPageId === primaryPage.id
+                      ? activeLookupWord
+                      : null
+                  }
+                  highlights={highlights}
+                  onSelectArticle={onSelectArticle}
+                  onLookupWord={onLookupWord}
+                />
+              )}
               {clipBoxStyle && (
                 <div
                   style={clipBoxStyle}
@@ -417,22 +491,34 @@ export function PageCanvas({
               )}
             </div>
             {secondaryPage && (
-              <BroadsheetPage
-                page={secondaryPage}
-                publicationName={publicationName}
-                editionName={editionName}
-                date={date}
-                spreadMode
-                selectedArticleId={selectedArticleId}
-                activeLookupWord={
-                  activeLookupPageId === secondaryPage.id
-                    ? activeLookupWord
-                    : null
-                }
-                highlights={highlights}
-                onSelectArticle={onSelectArticle}
-                onLookupWord={onLookupWord}
-              />
+              <div>
+                {isVectorPdf && pdfUrl ? (
+                  <PdfVectorPage
+                    pdfUrl={pdfUrl}
+                    page={secondaryPage}
+                    spreadMode
+                    zoom={zoom}
+                    onLookupWord={onLookupWord}
+                  />
+                ) : (
+                  <BroadsheetPage
+                    page={secondaryPage}
+                    publicationName={publicationName}
+                    editionName={editionName}
+                    date={date}
+                    spreadMode
+                    selectedArticleId={selectedArticleId}
+                    activeLookupWord={
+                      activeLookupPageId === secondaryPage.id
+                        ? activeLookupWord
+                        : null
+                    }
+                    highlights={highlights}
+                    onSelectArticle={onSelectArticle}
+                    onLookupWord={onLookupWord}
+                  />
+                )}
+              </div>
             )}
           </div>
         </div>

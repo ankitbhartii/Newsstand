@@ -205,7 +205,21 @@ async function attemptEncryptedFetch<T>(
     body: requestBody,
   });
 
-  const rawJson = await response.json();
+  const rawText = await response.text();
+  let rawJson: unknown;
+  try {
+    rawJson = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    const cleanSnippet = rawText.replace(/\s+/g, " ").trim().slice(0, 120);
+    return {
+      ok: false,
+      status: response.status,
+      data: {
+        error: `HTTP ${response.status}: ${cleanSnippet || response.statusText}`,
+      } as T,
+    };
+  }
+
   const decrypted = await decryptResponse<T>(rawJson, aesKey);
 
   return { ok: response.ok, status: response.status, data: decrypted };

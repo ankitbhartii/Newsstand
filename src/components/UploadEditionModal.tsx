@@ -10,8 +10,19 @@ import {
   type PublicationCategory,
   type ServerStorageStatus,
 } from "@/data/epaper";
-import { loadImagePages, loadPdfPages } from "@/lib/pdfLoader";
+import { inspectPdfForUpload, prepareImagePages } from "@/lib/pdfLoader";
 import { useModalBehavior } from "@/lib/useModalBehavior";
+
+export interface PreparedUploadSubmission {
+  edition: NewspaperEdition;
+  pdfFile?: File;
+  thumbnailBlobs?: Array<{ pageNumber: number; blob: Blob }>;
+  imageAssets?: Array<{
+    pageNumber: number;
+    imageBlob: Blob;
+    thumbnailBlob: Blob;
+  }>;
+}
 
 interface SectionRangeRule {
   id: string;
@@ -31,7 +42,7 @@ interface UploadEditionModalProps {
   }>;
   onClose: () => void;
   onEditionCreated: (
-    edition: NewspaperEdition,
+    payload: PreparedUploadSubmission,
     onUploadProgress?: (message: string) => void
   ) => Promise<void>;
 }
@@ -147,32 +158,10 @@ export function UploadEditionModal({
         firstFile.type === "application/pdf" ||
         firstFile.name.toLowerCase().endsWith(".pdf");
 
-      const rawPages = isPdf
-        ? await loadPdfPages(firstFile, sectionLabel.trim(), (current, total) =>
-            setProgress(`Rendering page ${current} of ${total}`)
-          )
-        : await loadImagePages(
-            files,
-            sectionLabel.trim(),
-            (current, total) =>
-              setProgress(`Optimizing image ${current} of ${total}`)
-          );
-
-      if (rawPages.length === 0) {
-        setError("No readable pages were found in the selected file");
-        setLoading(false);
-        return;
-      }
-
-      const pages = rawPages.map((p) => ({
-        ...p,
-        section: resolveSectionForPage(p.pageNumber),
-      }));
-
       const trimmedPublication =
         publication.trim() || firstFile.name.replace(/\.[^.]+$/, "");
 
-      const newEdition: NewspaperEdition = {
+      const editionMeta: NewspaperEdition = {
         id: `uploaded-${Date.now()}`,
         publication: trimmedPublication,
         category,
@@ -185,10 +174,68 @@ export function UploadEditionModal({
         date: issueDate,
         isUploaded: true,
         sourceFileName: firstFile.name,
-        pages,
+        pages: [],
       };
 
-      await onEditionCreated(newEdition, (msg) => setProgress(msg));
+      if (isPdf) {
+        const preparedPdf = await inspectPdfForUpload(
+          firstFile,
+          sectionLabel.trim(),
+          (current, total) =>
+            setProgress(`Indexing PDF page ${current} of ${total}`)
+        );
+
+        if (preparedPdf.pages.length === 0) {
+          setError("No readable pages were found in the selected PDF");
+          setLoading(false);
+          return;
+        }
+
+        editionMeta.pages = preparedPdf.pages.map((p) => ({
+          ...p,
+          section: resolveSectionForPage(p.pageNumber),
+        }));
+
+        await onEditionCreated(
+          {
+            edition: editionMeta,
+            pdfFile: preparedPdf.pdfFile,
+            thumbnailBlobs: preparedPdf.thumbnailBlobs,
+          },
+          (msg) => setProgress(msg)
+        );
+      } else {
+        const preparedImages = await prepareImagePages(
+          files,
+          sectionLabel.trim(),
+          (current, total) =>
+            setProgress(`Optimizing image ${current} of ${total}`)
+        );
+
+        if (preparedImages.length === 0) {
+          setError("No readable images were selected");
+          setLoading(false);
+          return;
+        }
+
+        editionMeta.pages = preparedImages.map((item) => ({
+          ...item.page,
+          section: resolveSectionForPage(item.page.pageNumber),
+        }));
+
+        await onEditionCreated(
+          {
+            edition: editionMeta,
+            imageAssets: preparedImages.map((item) => ({
+              pageNumber: item.page.pageNumber,
+              imageBlob: item.imageBlob,
+              thumbnailBlob: item.thumbnailBlob,
+            })),
+          },
+          (msg) => setProgress(msg)
+        );
+      }
+
       setFiles([]);
       setProgress(null);
       setLoading(false);

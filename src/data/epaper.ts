@@ -99,6 +99,8 @@ export interface NewspaperEdition {
   date: string;
   isUploaded?: boolean;
   sourceFileName?: string;
+  /** Optional direct URL to the original PDF for razor-sharp vector & Adobe Embed rendering. */
+  pdfUrl?: string;
   pages: NewspaperPage[];
 }
 
